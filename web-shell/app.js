@@ -216,7 +216,9 @@ async function aftermath(n, r, prevHaunt = profile.hauntLevel) {
     // The disk hit an internal error: treated like a quit, never a scare.
     print(`The disk skipped. Progress saved.  RESUME ${n} to continue.`, "line-dim");
   } else if (r.ended) {
-    print(`That saved run had already ended. PLAY ${n} starts a fresh one.`, "line-dim");
+    print(r.ended === "won"
+      ? `That saved run was already complete. Its fragment is recorded now. PLAY ${n} starts a fresh one.`
+      : `That saved run had already ended in a loss. It counts once. PLAY ${n} starts a fresh one.`, "line-dim");
   } else if (r.step) {
     print("You leave step mode. Step-mode runs start fresh each time.", "line-dim");
   } else {

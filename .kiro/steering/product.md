@@ -7,6 +7,8 @@ A local, offline-first retro arcade. A fictional beige computer, the HOLLOW II, 
 - The Missing Directory: typed command adventure over local JSON. Never a real shell.
 - Crypt Runner: single-screen ladder platformer, 5 candles, 2 skeleton pursuers, 3 hearts, 3 maps.
 - Something Below (bonus disk 4): a fish chooses Eat, Chase away, Ignore, Shallow escape or Deep escape against a timer; survive 10 encounters for a bonus fragment. Disks 1-3 alone unlock RELEASE.
+  - Decided: disk 4 ends at 10 survived encounters instead of running endlessly like the original. Every HOLLOW II run must end in either a win (a fragment) or one failure (one scare, one haunt step); an endless run can only end in death, so every disk 4 session would end in a scare and a haunt rise however well it went.
+  - Decided: disk 4 stays a bonus, not a requirement for RELEASE. It is a timed reflex disk with no step mode, so requiring it would lock screen-reader and step-mode players out of the ending.
 
 ## Non-negotiable product rules
 - The player uses the keyboard only. No clicking required anywhere in the game UI.

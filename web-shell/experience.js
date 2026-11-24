@@ -164,7 +164,8 @@ export async function guidedIntro(readLine) {
 // the monitor, a heartbeat rises, then a hard cut back in. Skippable like every
 // scare. Reduced motion, Off and quiet mode never get here: scare.js plays the
 // static figure card instead. Mild keeps the pull-back but drops the rotation
-// and the shake, halves the heartbeat and fits the beats into `total`.
+// and the shake and halves the heartbeat. Full and Mild both fit their beats into
+// `total`, the duration the haunt director chose for this scare.
 // ---------------------------------------------------------------------------
 export async function behindMonitorSetpiece(scareEl, waitFn, total, { mild = false } = {}) {
   const b = bezel(), room = stageRoom(), fig = roomFigure();
@@ -172,7 +173,7 @@ export async function behindMonitorSetpiece(scareEl, waitFn, total, { mild = fal
   fig.textContent = FIGURE_ART.join("\n");
 
   const beats = [500, 900, 500, 500, Math.max(400, total - 2400), 450];
-  const k = mild ? total / beats.reduce((a, n) => a + n, 0) : 1;
+  const k = total / beats.reduce((a, n) => a + n, 0);   // the whole piece lasts exactly `total`
   const beat = (i) => waitFn(Math.round(beats[i] * k));
   const pulse = mild ? 0.5 : 1;
 

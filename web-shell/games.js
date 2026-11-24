@@ -135,6 +135,16 @@ function drawPauseOverlay() {
   canvasText(`M sound: ${settings.muted ? "MUTED" : "ON"}`, canvas.width / 2, canvas.height / 2 + 48, 14, "#4dff7a", "center");
 }
 
+// A saved run whose one ending already happened on screen but never reached the
+// server (the commit failed, or the tab closed in between). Every disk treats it
+// the same way: it is never replayed and never silently replaced. A win records
+// its fragment; a loss is recorded once with no second scare. Then the aftermath.
+async function settleEndedRun(runId, gameId, fragmentId, outcome, score = 0) {
+  if (outcome === "won") await commitComplete(runId, gameId, fragmentId, score);
+  else await commitFailure(runId, gameId, { alreadyPresented: true });
+  return { outcome: "quit", score, ended: outcome === "won" ? "won" : "failed" };
+}
+
 async function failureSequence(runId, gameId, summary) {
   const { eventId, scare, repeated } = await commitFailure(runId, gameId);
   const flavorPromise = requestFlavor(eventId, "failure_taunt", summary); // never blocks the scare
@@ -159,6 +169,10 @@ const COSTUME_SPRITE = {
 const ENEMY_SPRITE = { sheet_ghost: "ghost", pumpkin_stalker: "pumpkin", bandage_beast: "mummy" };
 
 export async function playNumberCrunch(resume = null) {
+  const endedAs = resume?.state?.status;
+  if (endedAs === "won" || endedAs === "failed") {
+    return settleEndedRun(resume.runId, "number-crunch", "frag-number-crunch", endedAs, resume.state.score ?? 0);
+  }
   showCanvas(true);
   let s, runId;
   if (resume) {
@@ -277,6 +291,10 @@ function drawCrunch(s) {
 //  Disk 3 - CRYPT RUNNER
 // ============================================================================
 export async function playCryptRunner(content, resume = null) {
+  const endedAs = resume?.state?.status;
+  if (endedAs === "won" || endedAs === "failed") {
+    return settleEndedRun(resume.runId, "crypt-runner", "frag-crypt-runner", endedAs, resume.state.score ?? 0);
+  }
   showCanvas(true);
   let s, runId;
   if (resume) {
@@ -384,8 +402,11 @@ export async function playMissingDirectory(content, resume = null) {
     const saved = resume.state || {};
     if (saved.exited) { saved.failed = false; delete saved.exited; }
     // A saved run that already failed or completed has had its one outcome:
-    // never replay it, never commit it again, never play a second scare.
-    if (saved.failed || saved.completed) return { outcome: "quit", score: 0, ended: true };
+    // never replay it and never play a second scare (see settleEndedRun).
+    if (saved.completed) {
+      return settleEndedRun(resume.runId, "missing-directory", "frag-missing-directory", "won", 300 + (saved.integrity ?? 0) * 50);
+    }
+    if (saved.failed) return settleEndedRun(resume.runId, "missing-directory", "frag-missing-directory", "failed");
     state = saved; runId = resume.runId; adoptRun(runId, resume.revision);
     print("Resuming your saved session...", "line-dim");
   } else {
@@ -512,9 +533,13 @@ function moveOdellBox(sel, key) {
 }
 
 export async function playOdellLake(content, resume = null) {
+  const endedAs = resume?.state?.status;
+  if (endedAs === "won" || endedAs === "failed") {
+    return settleEndedRun(resume.runId, "odell-lake", "frag-odell-lake", endedAs, resume.state.score ?? 0);
+  }
   showCanvas(true);
   let s, runId;
-  if (resume && resume.state?.status === "playing") {
+  if (resume && resume.state?.status === "playing") {   // no usable state: start fresh
     s = OD.restore(content, resume.state); runId = resume.runId; adoptRun(runId, resume.revision);
   } else {
     const seed = (Math.random() * 2 ** 32) >>> 0;

@@ -143,12 +143,14 @@ export async function loadResumable(gameId) {
 // a second penalty. Any non-2xx (409 run not active, 404 unknown run) or network
 // error falls back to the quiet knock.
 // Commit a failure ONCE and get the single scare chosen by the haunt director.
-export async function commitFailure(runId, gameId) {
+// `alreadyPresented`: the loss was already shown (a saved run whose ending never
+// reached the server). The server records it once and chooses no scare.
+export async function commitFailure(runId, gameId, { alreadyPresented = false } = {}) {
   const eventId = `${runId}:run_failed`;
   try {
     const res = await api(`/api/runs/${runId}/events`, {
       method: "POST",
-      body: JSON.stringify({ eventId, kind: "run_failed", gameId, intensity: settings.intensity }),
+      body: JSON.stringify({ eventId, kind: "run_failed", gameId, intensity: settings.intensity, ...(alreadyPresented ? { alreadyPresented } : {}) }),
     });
     return { eventId, scare: res.scare, hauntLevel: res.hauntLevel, repeated: !!res.repeatedFailures };
   } catch {

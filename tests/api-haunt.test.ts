@@ -43,6 +43,18 @@ async function fail(b: BuiltServer, eventId: string, extra: Record<string, unkno
 }
 
 describe("haunt director over the API (A06/A07)", () => {
+  it("an already-presented failure does not start the full-scare cooldown", async () => {
+    const clock = manualClock();
+    const b = await boot(freshDir(), clock.now);
+    const silent = await fail(b, "pre-1", { alreadyPresented: true }, "missing-directory");
+    expect(silent.scare).toBeNull();
+    expect(silent.hauntLevel).toBe(1);
+    clock.advance(5_000);                         // well inside the cooldown window
+    const real = await fail(b, "pre-2", { intensity: "full" }, "missing-directory");
+    expect(real.scare.mode).toBe("full");         // a cooldown would have made this quiet
+    expect(real.hauntLevel).toBe(2);
+    await b.app.close();
+  });
   it("first failure is a full scare; an immediate retry failure is a quiet cooldown substitute", async () => {
     const clock = manualClock();
     const b = await boot(freshDir(), clock.now);

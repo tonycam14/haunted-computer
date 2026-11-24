@@ -177,6 +177,19 @@ describe("API - failure/completion event contract", () => {
     expect(await hauntLevel()).toBe(level); // no side effects
   });
 
+  it("an already-presented failure counts once and chooses no scare", async () => {
+    const id = await run("missing-directory");
+    const before = await hauntLevel();
+    const res = await send(id, { eventId: `${id}:run_failed`, kind: "run_failed", gameId: "missing-directory", alreadyPresented: true });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().scare).toBeNull();
+    expect(await hauntLevel()).toBe(Math.min(5, before + 1));
+    // The run is closed, and a retry of the same event is a duplicate with no new effect.
+    const retry = await send(id, { eventId: `${id}:run_failed`, kind: "run_failed", gameId: "missing-directory", alreadyPresented: true });
+    expect(retry.json()).toMatchObject({ duplicate: true, scare: null });
+    expect(await hauntLevel()).toBe(Math.min(5, before + 1));
+  });
+
   it("a duplicate event id returns the originally committed result, including the same scare", async () => {
     const id = await run();
     const eventId = `${id}:run_failed`;

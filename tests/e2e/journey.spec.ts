@@ -193,6 +193,58 @@ test("a failed run plays exactly one scare, Esc reaches the aftermath, haunt ris
   await expect(ps1(page)).toHaveText("HOLLOW:\\>");
 });
 
+/** A saved run whose ending was shown but never reached the server. */
+async function seedEndedRun(page: Page, gameId: string, state: Record<string, unknown>) {
+  const headers = { "x-session-token": await token(page) };
+  const run = await page.request.post("/api/runs", { headers, data: { gameId, seed: 1, contentVersion: 1 } });
+  expect(run.status()).toBe(200);
+  const { runId } = await run.json();
+  const snap = await page.request.put(`/api/runs/${runId}/snapshot`, {
+    headers, data: { expectedRevision: 0, schemaVersion: 1, logicalTick: 0, phase: "playing", state },
+  });
+  expect(snap.status()).toBe(200);
+}
+
+/** Records whether the scare overlay is ever shown from now on. */
+async function watchScares(page: Page) {
+  await page.evaluate(() => {
+    const el = document.getElementById("scare")!;
+    (window as any).__scareSeen = false;
+    new MutationObserver(() => { if (!el.classList.contains("hidden")) (window as any).__scareSeen = true; })
+      .observe(el, { attributes: true, attributeFilter: ["class"] });
+  });
+}
+
+test("resuming a run that already ended in a loss counts it once and plays no second scare", async ({ page }) => {
+  await bootToShell(page);
+  await seedEndedRun(page, "missing-directory", {
+    cwd: "/ARCHIVE", inventory: [], codes: [], integrity: 0, completed: false, failed: true,
+    hintsUsed: 0, hintStep: null, armedHazards: [],
+  });
+  const before = (await profile(page)).hauntLevel as number;
+  await watchScares(page);
+  await type(page, "resume 2");
+  await expect(output(page)).toContainText("already ended in a loss");
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
+  expect(await page.evaluate(() => (window as any).__scareSeen)).toBe(false);
+  expect((await profile(page)).hauntLevel).toBe(Math.min(5, before + 1));
+  // The run is closed now: nothing left to resume, and no second penalty.
+  await type(page, "resume 2");
+  await expect(output(page)).toContainText("No saved run on that disk");
+  expect((await profile(page)).hauntLevel).toBe(Math.min(5, before + 1));
+});
+
+test("resuming a run that was already won records its fragment and plays nothing", async ({ page }) => {
+  await bootToShell(page);
+  await seedEndedRun(page, "odell-lake", { status: "won", score: 42 });
+  await watchScares(page);
+  await type(page, "resume 4");
+  await expect(output(page)).toContainText("already complete");
+  await expect(canvas(page)).toBeHidden();
+  expect(await page.evaluate(() => (window as any).__scareSeen)).toBe(false);
+  expect((await profile(page)).fragments).toContain("frag-odell-lake");
+});
+
 test("Step mode: fully playable with typed commands and text descriptions", async ({ page }) => {
   await bootToShell(page);
   await type(page, "step 1");

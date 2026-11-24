@@ -284,6 +284,9 @@ const EventSchema = z.object({
   score: z.number().int().optional(),
   intensity: z.enum(["off", "mild", "full"]).optional(),
   scoreMode: z.enum(["realtime", "step"]).optional(),
+  // run_failed only: the client already presented this loss (a saved run whose
+  // ending never reached the server). Record the failure once, choose no scare.
+  alreadyPresented: z.boolean().optional(),
 });
 
 const FlavorSchema = z.object({
@@ -503,7 +506,12 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
       const nextDirector: Director = { ...director, witnessed: [...director.witnessed] };
 
       let scare: ScareDecision | null = null;
-      if (kind === "run_failed" && gameId) {
+      if (kind === "run_failed" && gameId && parsed.data.alreadyPresented) {
+        // The loss was already shown on the client: it counts once, with no new
+        // scare and no change to the full-scare cooldown clock.
+        onRunFailed(nextHaunt);
+        nextDirector.consecutiveFailures += 1;
+      } else if (kind === "run_failed" && gameId) {
         onRunFailed(nextHaunt);
         nextDirector.consecutiveFailures += 1;
         // Select exactly one scare now, committed before presentation.
