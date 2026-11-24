@@ -93,6 +93,22 @@ describe("step mode - Number Crunch", () => {
     expect(r.lines[0]).toContain("Unknown step command");
     expect(JSON.stringify(CE.snapshot(s))).toBe(before);
   });
+  it("ghost POWER absorbs the enemy that steps onto you, and that contact never hits on later steps", () => {
+    const s = CE.createCrunchState({ seed: 1234, costume: "ghost" });
+    s.player.x = 2; s.player.y = 2;
+    const ghost = { type: "sheet_ghost", x: 1, y: 2, dir: { x: 1, y: 0 }, nextMoveAt: s.now + 100, telegraph: false, nextMutateAt: 1e9 };
+    s.enemies = [ghost];
+    const r = SM.runStepCommand("crunch", s, "POWER");       // phase on, then the ghost steps onto you
+    expect(r.events.map((e: any) => e.type)).toEqual(["ability", "phase_absorb"]);
+    expect(ghost).toMatchObject({ x: 2, y: 2 });
+    expect(s.hearts).toBe(3);
+    ghost.nextMoveAt = 1e9;                                    // it stays on your cell
+    for (let i = 0; i < 6; i++) {                              // 3 s: past the 2 s phase window
+      const w = SM.runStepCommand("crunch", s, "WAIT");
+      expect(w.events.some((e: any) => e.type === "enemy_hit")).toBe(false);
+    }
+    expect(s.hearts).toBe(3);
+  });
 });
 
 describe("step mode - Crypt Runner", () => {
@@ -115,6 +131,16 @@ describe("step mode - Crypt Runner", () => {
     expect(moved).toBe(5);   // one skeleton step per command
   });
 
+  it("N grabs a ladder from the floor below it and is described as a way up", () => {
+    const s = CR.createCryptRun(cryptContent);
+    s.enemies = [];
+    s.player.x = 5; s.player.y = 10;              // map 0: ladder ends just above the floor
+    expect(SM.describeCrypt(s).join("\n")).toContain("Up (N): ladder up");
+    SM.runStepCommand("crypt", s, "N");
+    expect(s.player).toEqual({ x: 5, y: 9 });
+    s.player.x = 3; s.player.y = 10;              // no ladder here
+    expect(SM.describeCrypt(s).join("\n")).toContain("Up (N): no way up");
+  });
   it("reports blocked moves", () => {
     const s = CR.createCryptRun(cryptContent);
     const r = SM.runStepCommand("crypt", s, "W"); // spawn is against the left wall

@@ -11,7 +11,7 @@
  *  - Intensity: Off / Mild / Full.
  */
 import { SeededRng } from "./rng.js";
-import type { ScareCatalogContent, ScareSchema } from "../content/schemas.js";
+import type { GameId, ScareCatalogContent, ScareSchema } from "../content/schemas.js";
 import type { z } from "zod";
 
 type Scare = z.infer<typeof ScareSchema>;
@@ -43,7 +43,7 @@ export function onDiskCompleted(profile: HauntProfile, fragmentId: string): bool
 }
 
 export interface ScareSelectionContext {
-  gameId: string;
+  gameId: GameId;
   /** Seconds since the last full scare; used to decide cooldown substitution. */
   secondsSinceLastFullScare: number;
   repeatedFailures: boolean;

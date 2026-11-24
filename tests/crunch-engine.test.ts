@@ -2,9 +2,36 @@ import { describe, it, expect } from "vitest";
 // @ts-expect-error plain JS engine shared with the browser
 import * as E from "../web-shell/crunch-engine.js";
 // @ts-expect-error plain JS
-import { tileMatchesRule } from "../web-shell/game-core.js";
+import { tileMatchesRule, SeededRng } from "../web-shell/game-core.js";
+import { loadAllContent } from "../server/content/loader.js";
 
 const idx = (x: number, y: number) => y * E.COLS + x;
+
+/** A sheet ghost that stays put unless the test schedules a move. */
+function enemy(x: number, y: number, o: Record<string, unknown> = {}) {
+  return { type: "sheet_ghost", x, y, dir: { x: 1, y: 0 }, nextMoveAt: 1e9, telegraph: false, nextMutateAt: 1e9, ...o };
+}
+function nearestEnemy(s: any, x: number, y: number) {
+  return Math.min(...s.enemies.map((e: any) => Math.abs(e.x - x) + Math.abs(e.y - y)));
+}
+/** The largest distance to the nearest enemy over every cell of the board. */
+function farthest(s: any) {
+  let best = 0;
+  for (let y = 0; y < E.ROWS; y++) for (let x = 0; x < E.COLS; x++) best = Math.max(best, nearestEnemy(s, x, y));
+  return best;
+}
+function emptyAtDistance(s: any, d: number) {
+  for (let y = 0; y < E.ROWS; y++) for (let x = 0; x < E.COLS; x++) {
+    if (s.board.tiles[idx(x, y)].value === null && nearestEnemy(s, x, y) === d) return true;
+  }
+  return false;
+}
+/** Plays the first two stages by eating every answer (enemies removed), landing on stage 3. */
+function toFinalStage(seed: number, costume = "vampire") {
+  const s = E.createCrunchState({ seed, costume });
+  while (s.stageIndex < 2) { s.enemies = []; place(s, firstTile(s, true)); E.eat(s); }
+  return s;
+}
 
 function fresh(costume = "vampire", seed = 1234, difficulty = "standard") {
   return E.createCrunchState({ seed, costume, difficulty });
@@ -18,6 +45,17 @@ function firstTile(s: any, valid: boolean) {
   throw new Error("no tile");
 }
 function place(s: any, p: { x: number; y: number }) { s.player.x = p.x; s.player.y = p.y; }
+
+describe("stages", () => {
+  it("STAGES equals the stages in content/games/number-crunch.json (rules, boards, enemy lists)", () => {
+    const fromContent = loadAllContent().numberCrunch.stages.map((st) => ({
+      rule: st.rule,
+      board: st.board,
+      enemies: st.enemies.flatMap((e) => Array.from({ length: e.count }, () => e.type)),
+    }));
+    expect(E.STAGES).toEqual(fromContent);
+  });
+});
 
 describe("spawn rules", () => {
   it("spawns enemies >= 3 Manhattan tiles from the player on many seeds", () => {
@@ -47,14 +85,41 @@ describe("eating and damage", () => {
     expect(E.isImmune(s)).toBe(true);
   });
 
-  it("enemy collision: -1 heart, 1.5s immunity, relocation to an empty tile", () => {
-    const s = fresh(); 
-    s.enemies = [{ type: "sheet_ghost", x: s.player.x, y: s.player.y, dir: { x: 1, y: 0 }, nextMoveAt: 1e9 }];
+  it("enemy collision: -1 heart, 1.5s immunity, relocation never onto an enemy, as far as possible", () => {
+    const s = fresh();
+    s.enemies = [enemy(s.player.x, s.player.y)];
+    const far = farthest(s);
     const ev = E.move(s, 0, 0);
     expect(ev.some((e: any) => e.type === "enemy_hit")).toBe(true);
     expect(s.hearts).toBe(2);
     expect(s.immuneUntil - s.now).toBe(E.ENEMY_HIT_IMMUNE_MS);
-    expect(s.board.tiles[idx(s.player.x, s.player.y)].value).toBeNull();
+    const d = nearestEnemy(s, s.player.x, s.player.y);
+    expect(d).toBeGreaterThan(0);
+    expect(d).toBe(far);
+    // On a tie an empty cell beats a tile.
+    if (emptyAtDistance(s, far)) expect(s.board.tiles[idx(s.player.x, s.player.y)].value).toBeNull();
+  });
+
+  it("relocation over 2000 seeds of stage 3: never onto an enemy, at least 2 away when possible", () => {
+    for (let seed = 0; seed < 2000; seed++) {
+      const s = toFinalStage(seed);
+      expect(s.enemies.length).toBe(3);
+      const rng = new SeededRng(seed);
+      // Hit by a real spawned enemy, then by one of three enemies scattered anywhere (clusters included).
+      for (const scatter of [false, true]) {
+        if (scatter) for (const e of s.enemies) { e.x = rng.nextInt(0, E.COLS - 1); e.y = rng.nextInt(0, E.ROWS - 1); }
+        for (const e of s.enemies) e.nextMoveAt = 1e9;
+        place(s, s.enemies[rng.nextInt(0, s.enemies.length - 1)]);
+        s.immuneUntil = 0; s.lastMoveAt = -1e9; s.hearts = 3;
+        const far = farthest(s);
+        const ev = E.move(s, 0, 0);
+        if (!ev.some((e: any) => e.type === "enemy_hit")) throw new Error(`seed ${seed}: no hit`);
+        const d = nearestEnemy(s, s.player.x, s.player.y);
+        if (d === 0) throw new Error(`seed ${seed}: relocated onto an enemy`);
+        if (d !== far) throw new Error(`seed ${seed}: relocated ${d} away, ${far} was possible`);
+        if (far >= 2 && d < 2) throw new Error(`seed ${seed}: relocated only ${d} away`);
+      }
+    }
   });
 
   it("zero hearts fails once and then ignores all input", () => {
@@ -133,18 +198,97 @@ describe("costume abilities", () => {
     expect(s.score).toBe(score);
   });
   it("ghost absorbs exactly one enemy collision in its 2s window; wrong answers still cost", () => {
-    const s = fresh("ghost");
-    s.enemies = [{ type: "sheet_ghost", x: s.player.x, y: s.player.y, dir: { x: 1, y: 0 }, nextMoveAt: 1e9 }];
+    const s = fresh("ghost"); place(s, { x: 2, y: 2 });
+    const absorbed = enemy(2, 2);
+    const other = enemy(4, 2, { type: "pumpkin_stalker" });
+    s.enemies = [absorbed, other];
     E.useAbility(s);
-    E.move(s, 0, 0);
+    expect(E.move(s, 0, 0)).toEqual([{ type: "phase_absorb" }]);
     expect(s.hearts).toBe(3);
-    s.lastMoveAt = -1e9; E.move(s, 0, 0);
-    expect(s.hearts).toBe(2); // second collision in window is NOT absorbed
+    // The absorbed enemy stays on the player but can't hit on the following ticks...
+    for (let i = 0; i < 5; i++) expect(E.tick(s, 100).some((e: any) => e.type === "enemy_hit")).toBe(false);
+    s.lastMoveAt = -1e9;
+    expect(E.move(s, 0, 0)).toEqual([]);
+    expect(s.hearts).toBe(3);
+    // ...while a different enemy still can, inside the same 2 s window.
+    other.x = 3; other.nextMoveAt = s.now + 100;
+    const ev = E.tick(s, 100);
+    expect(s.now).toBeLessThan(2000);
+    expect(ev.find((e: any) => e.type === "enemy_hit")).toEqual({ type: "enemy_hit", enemy: "pumpkin_stalker" });
+    expect(s.hearts).toBe(2);
     const s2 = fresh("ghost"); clearEnemies(s2); E.useAbility(s2);
     place(s2, firstTile(s2, false)); E.eat(s2);
     expect(s2.hearts).toBe(2);
     expect(s.abilityReadyAt - 0).toBe(12000);
   });
+  it("ghost phase: walking into an enemy is absorbed; that contact stays harmless until it ends", () => {
+    const s = fresh("ghost"); place(s, { x: 1, y: 2 });
+    s.enemies = [enemy(2, 2)];
+    E.useAbility(s);
+    expect(E.move(s, 1, 0)).toEqual([{ type: "phase_absorb" }]);
+    expect(s.player).toMatchObject({ x: 2, y: 2 });
+    // Still touching, through and past the end of the 2 s window: no hit.
+    const ev = E.tick(s, 3000);
+    expect(E.isPhasing(s)).toBe(false);
+    expect(ev.some((e: any) => e.type === "enemy_hit")).toBe(false);
+    expect(s.hearts).toBe(3);
+    // Contact ends, then a fresh touch by the same enemy is a normal hit.
+    E.move(s, -1, 0);
+    expect(s.phasedEnemy).toBeNull();
+    E.tick(s, 200);
+    expect(E.move(s, 1, 0).some((e: any) => e.type === "enemy_hit")).toBe(true);
+    expect(s.hearts).toBe(2);
+  });
+
+  it("ghost phase: an enemy stepping onto the player is absorbed the same way", () => {
+    const s = fresh("ghost"); place(s, { x: 2, y: 2 });
+    const e = enemy(1, 2, { nextMoveAt: 100 });
+    s.enemies = [e];
+    E.useAbility(s);
+    expect(E.tick(s, 100)).toEqual([{ type: "phase_absorb" }]);
+    expect(e).toMatchObject({ x: 2, y: 2 });
+    e.nextMoveAt = 1e9;
+    expect(E.tick(s, 2500).some((q: any) => q.type === "enemy_hit")).toBe(false);
+    expect(s.hearts).toBe(3);
+  });
+
+  it("ghost phase survives snapshot/restore mid-contact; a schemaVersion 1 snapshot still restores", () => {
+    const s = fresh("ghost"); place(s, { x: 2, y: 2 });
+    s.enemies = [enemy(0, 0), enemy(2, 2)];
+    E.useAbility(s);
+    E.move(s, 0, 0);
+    expect(s.phasedEnemy).toBe(1);
+    const snap = JSON.parse(JSON.stringify(E.snapshot(s)));
+    expect(snap.schemaVersion).toBe(2);
+    expect(snap.phasedEnemy).toBe(1);
+    const r = E.restore(snap);
+    expect(r.phasedEnemy).toBe(1);
+    expect(E.tick(r, 1000).some((q: any) => q.type === "enemy_hit")).toBe(false);
+    expect(r.hearts).toBe(3);
+    E.tick(s, 1000);
+    expect(JSON.stringify(E.snapshot(r))).toBe(JSON.stringify(E.snapshot(s)));
+
+    // schemaVersion 1 had no phasedEnemy: it restores as "nothing absorbed".
+    const v1 = { ...snap, schemaVersion: 1 };
+    delete v1.phasedEnemy;
+    const r1 = E.restore(v1);
+    expect(r1.phasedEnemy).toBeNull();
+    expect(r1.status).toBe("playing");
+    expect(E.snapshot(r1).schemaVersion).toBe(2);
+    expect(() => E.tick(r1, 1000)).not.toThrow();
+
+    // With no contact in progress, a v1 snapshot plays out exactly like a v2 one.
+    const calm = fresh("ghost", 99);
+    E.tick(calm, 1200);
+    const v2Snap = JSON.parse(JSON.stringify(E.snapshot(calm)));
+    expect(v2Snap.phasedEnemy).toBeNull();
+    const v1Snap = { ...v2Snap, schemaVersion: 1 };
+    delete v1Snap.phasedEnemy;
+    const a = E.restore(v2Snap), b = E.restore(v1Snap);
+    E.tick(a, 4000); E.tick(b, 4000);
+    expect(E.snapshot(b)).toEqual(E.snapshot(a)); // same state (key order may differ)
+  });
+
   it("ghost phase expires after 2s", () => {
     const s = fresh("ghost"); clearEnemies(s); E.useAbility(s);
     E.tick(s, 2100);
@@ -183,28 +327,38 @@ describe("costume abilities", () => {
 
 describe("bandage beast mutation safety", () => {
   it("never changes the answer count, the player's tile, or removes the last answer", () => {
-    for (let seed = 0; seed < 40; seed++) {
-      const s = fresh("vampire", seed);
-      s.stageIndex = 2; // mutations are exercised on the final stage
-      const E2 = E.createCrunchState({ seed, costume: "vampire" });
-      E2.stageIndex = 2;
-      // reload the final stage through the public clear path by constructing directly
-      let st = E.createCrunchState({ seed, costume: "vampire" });
-      while (st.stageIndex < 2 && st.status === "playing") {
-        st.enemies = [];
-        while (E.remainingValid(st) > 0 && st.stageIndex < 2) { place(st, firstTile(st, true)); E.eat(st); }
-      }
+    // Plain checks inside the loop (one expect at the end) keep 300 seeds fast.
+    const problems: string[] = [];
+    let mutations = 0;
+    for (let seed = 0; seed < 1000; seed++) {
+      const st = toFinalStage(seed); // mutations are exercised on the final stage
       st.enemies = st.enemies.filter((e: any) => e.type === "bandage_beast");
+      expect(st.enemies.length).toBe(1);
       for (const e of st.enemies) { e.nextMoveAt = 1e9; e.nextMutateAt = st.now + 100; }
+      // Odd seeds play down to the last answer so its safety is exercised too.
+      if (seed % 2 === 1) while (E.remainingValid(st) > 1) { place(st, firstTile(st, true)); E.eat(st); }
+      // Stand on a wrong-answer tile away from the beast: that tile must never be rewritten.
+      const beast = st.enemies[0];
+      const spot = st.board.tiles.findIndex((t: any, c: number) =>
+        t.value && !t.valid && c !== idx(beast.x, beast.y));
+      place(st, { x: spot % E.COLS, y: Math.floor(spot / E.COLS) });
+      const playerCell = idx(st.player.x, st.player.y);
+      const playerTile = JSON.stringify(st.board.tiles[playerCell]);
       const valid0 = E.remainingValid(st);
+      if (valid0 < 1) problems.push(`seed ${seed}: no answers left before mutating`);
       for (let i = 0; i < 60; i++) {
-        E.tick(st, 100);
-        expect(E.remainingValid(st)).toBe(valid0);
-        expect(valid0).toBeGreaterThanOrEqual(1);
-        for (const t of st.board.tiles) if (t.value) expect(tileMatchesRule(t.value, st.rule)).toBe(t.valid);
+        const ev = E.tick(st, 100);
+        mutations += ev.filter((e: any) => e.type === "mutated").length;
+        if (ev.some((e: any) => e.type === "enemy_hit")) problems.push(`seed ${seed} tick ${i}: the player was hit`);
+        if (E.remainingValid(st) !== valid0) problems.push(`seed ${seed} tick ${i}: answer count changed`);
+        if (JSON.stringify(st.board.tiles[playerCell]) !== playerTile) problems.push(`seed ${seed} tick ${i}: player's tile changed`);
+        st.board.tiles.forEach((t: any, c: number) => {
+          if (t.value && tileMatchesRule(t.value, st.rule) !== t.valid) problems.push(`seed ${seed} tick ${i}: cell ${c} flag wrong`);
+        });
       }
-      void E2;
     }
+    expect(problems).toEqual([]);
+    expect(mutations).toBeGreaterThanOrEqual(1000); // at least one rewrite per seed on average
   });
 });
 

@@ -2,6 +2,9 @@
 //
 // Movement: horizontal steps are discrete; ladders ('H') allow vertical movement;
 // an unsupported cell drops the player to the next solid platform. No digging.
+// Up works when the cell above is open and either you are on a ladder (so you
+// can climb off its top) or the cell above is a ladder (so you can grab it from
+// the floor below). Mirrored in server/game/crypt.ts.
 //
 // Skeletons (maps mark them with 'x') follow a fixed patrol. When the player is
 // on the SAME PLATFORM SEGMENT (same row, contiguous supported floor, no wall
@@ -70,6 +73,12 @@ function settle(s, p) {
   while (!supported(s, p.x, p.y) && p.y + 1 < s.H) p.y += 1;
 }
 
+/** Can the player at (x, y) move up one cell? */
+export function canClimbUp(s, x, y) {
+  const above = cell(s, x, y - 1);
+  return !isSolid(above) && (isLadder(cell(s, x, y)) || isLadder(above));
+}
+
 export function isImmune(s) { return s.now < s.immuneUntil; }
 
 // ---------- player ----------
@@ -80,7 +89,9 @@ export function movePlayer(s, dx, dy) {
   if (dx !== 0) {
     if (!isSolid(cell(s, p.x + dx, p.y))) { p.x += dx; settle(s, p); }
   } else if (dy < 0) {
-    if (isLadder(cell(s, p.x, p.y)) && isLadder(cell(s, p.x, p.y - 1))) p.y -= 1;
+    // The cell above always has support (a ladder, or the ladder below it), so
+    // settle() never drops the player straight back down.
+    if (canClimbUp(s, p.x, p.y)) { p.y -= 1; settle(s, p); }
   } else if (dy > 0) {
     const below = cell(s, p.x, p.y + 1);
     if (isLadder(below)) p.y += 1;
@@ -193,6 +204,28 @@ function checkHit(s) {
   }
   s.message = "A skeleton got you! Back to the start.";
   return [{ type: "hit" }];
+}
+
+// ---------- validation ----------
+
+/**
+ * Returns a function giving the cells one input (E, W, S, N) moves the player to
+ * from (x, y) on a map, using the real movePlayer on a scratch state with no
+ * skeletons and a sealed exit. Used by the content validator and tests.
+ */
+export function moveProbe(content, mapIndex) {
+  const s = createCryptRun(content);
+  loadMap(s, mapIndex);
+  s.enemies = []; s.candles = []; s.required = Infinity;
+  return (x, y) => {
+    const out = [];
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      s.player = { x, y }; s.status = "playing";
+      movePlayer(s, dx, dy);
+      if (s.player.x !== x || s.player.y !== y) out.push({ x: s.player.x, y: s.player.y });
+    }
+    return out;
+  };
 }
 
 // ---------- persistence ----------

@@ -19,6 +19,7 @@ import {
   type Expression,
   tileMatchesRule,
   resolveTileValue,
+  evaluateExpression,
 } from "./rules.js";
 
 export const BOARD_COLS = 6;
@@ -61,6 +62,16 @@ function idx(x: number, y: number): number {
 }
 
 /**
+ * Inclusive operand range per operator for randomly generated expression tiles
+ * (both operands use the same range). Mirrored in web-shell/game-core.js.
+ */
+export const EXPRESSION_OPERAND_RANGE: Readonly<Record<Expression["op"], readonly [number, number]>> = {
+  "+": [1, 20],
+  "-": [1, 20],
+  "*": [1, 9],
+};
+
+/**
  * Produces a candidate TileValue that satisfies (valid=true) or violates
  * (valid=false) the rule. Retries within a bounded attempt budget.
  */
@@ -73,15 +84,9 @@ function makeTile(rng: SeededRng, rule: Rule, wantValid: boolean, cfg: BoardConf
     if (rule.kind === "expression") {
       // Build a structured expression.
       const op = rng.pick(["+", "-", "*"] as const);
-      let a: number;
-      let b: number;
-      if (op === "*") {
-        a = rng.nextInt(1, 9);
-        b = rng.nextInt(1, 9);
-      } else {
-        a = rng.nextInt(1, 20);
-        b = rng.nextInt(1, 20);
-      }
+      const [lo, hi] = EXPRESSION_OPERAND_RANGE[op];
+      const a = rng.nextInt(lo, hi);
+      const b = rng.nextInt(lo, hi);
       const expr: Expression = { a, op, b };
       candidate = { type: "expr", expr };
     } else {
@@ -94,10 +99,30 @@ function makeTile(rng: SeededRng, rule: Rule, wantValid: boolean, cfg: BoardConf
   }
 
   // Deterministic fallback so generation never fails. Construct exact values.
-  return fallbackTile(rule, wantValid, cfg);
+  return fallbackTile(rng, rule, wantValid, cfg);
 }
 
-function fallbackTile(rule: Rule, wantValid: boolean, cfg: BoardConfig): TileValue {
+/**
+ * Authored fallback expressions, used only when random generation misses 200
+ * times. No operand is 0, so the fallback never shows a giveaway like "12+0".
+ * Mirrored exactly in web-shell/game-core.js.
+ */
+export const FALLBACK_EXPRESSIONS: readonly Expression[] = [
+  { a: 3, op: "*", b: 4 }, { a: 2, op: "*", b: 6 }, { a: 7, op: "+", b: 5 }, { a: 9, op: "+", b: 3 },
+  { a: 20, op: "-", b: 8 }, { a: 15, op: "-", b: 3 }, { a: 3, op: "*", b: 5 }, { a: 2, op: "*", b: 5 },
+  { a: 7, op: "+", b: 6 }, { a: 8, op: "+", b: 3 }, { a: 20, op: "-", b: 9 }, { a: 15, op: "-", b: 2 },
+];
+
+/** Picks a fallback expression that does (wantValid) or does not equal target. Exported for tests. */
+export function fallbackExpression(rng: SeededRng, target: number, wantValid: boolean): Expression {
+  const fits = FALLBACK_EXPRESSIONS.filter((e) => (evaluateExpression(e) === target) === wantValid);
+  if (fits.length > 0) return { ...rng.pick(fits) };
+  // Targets the authored list does not cover: still never a 0 operand.
+  if (wantValid) return target !== 1 ? { a: target - 1, op: "+", b: 1 } : { a: 2, op: "-", b: 1 };
+  return { a: target !== 0 ? target : 1, op: "+", b: 1 };
+}
+
+function fallbackTile(rng: SeededRng, rule: Rule, wantValid: boolean, cfg: BoardConfig): TileValue {
   switch (rule.kind) {
     case "multiples": {
       if (wantValid) return { type: "int", value: rule.k }; // k is a multiple of k
@@ -109,11 +134,7 @@ function fallbackTile(rule: Rule, wantValid: boolean, cfg: BoardConfig): TileVal
       return wantValid ? { type: "int", value: 7 } : { type: "int", value: 4 };
     }
     case "expression": {
-      const t = rule.target;
-      if (wantValid) {
-        return { type: "expr", expr: { a: t, op: "+", b: 0 } };
-      }
-      return { type: "expr", expr: { a: t + 1, op: "+", b: 0 } };
+      return { type: "expr", expr: fallbackExpression(rng, rule.target, wantValid) };
     }
     default: {
       void cfg;
@@ -170,8 +191,10 @@ export function generateBoard(seed: number, rule: Rule, config: Partial<BoardCon
   let startCell: number;
   if (emptyCells.length === 0) {
     const victim = cellOrder[cellOrder.length - 1];
+    const wasValid = tiles[victim].valid; // read before clearing the tile
     tiles[victim] = { value: null, valid: false };
-    if (!tiles[victim].valid) placedInvalid = Math.max(0, placedInvalid - 1);
+    if (wasValid) placedValid = Math.max(0, placedValid - 1);
+    else placedInvalid = Math.max(0, placedInvalid - 1);
     startCell = victim;
   } else {
     startCell = rng.pick(emptyCells);

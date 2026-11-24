@@ -134,7 +134,7 @@ function cryptMove(s, dx, dy) {
     if (isSolid(CR.cell(s, x + dx, y))) return "wall";
     return CR.supported(s, x + dx, y) ? "open floor" : "a drop";
   }
-  if (dy < 0) return isLadder(CR.cell(s, x, y)) && isLadder(CR.cell(s, x, y - 1)) ? "ladder up" : "no way up";
+  if (dy < 0) return CR.canClimbUp(s, x, y) ? "ladder up" : "no way up";
   const below = CR.cell(s, x, y + 1);
   if (isLadder(below)) return "ladder down";
   if (!isSolid(below)) return "a drop";
@@ -206,7 +206,7 @@ const HELP = {
   ],
   crypt: [
     "Step mode: each command is one step, then the skeletons take one step.",
-    "N climbs up a ladder, S climbs down or drops, E and W walk.  WAIT lets the skeletons move.",
+    "N climbs a ladder (or off its top), S climbs down or drops, E and W walk.  WAIT lets the skeletons move.",
     "LOOK describes your surroundings.  MAP prints the crypt.  EXIT leaves.",
   ],
 };

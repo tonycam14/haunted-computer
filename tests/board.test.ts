@@ -5,7 +5,7 @@ import {
   BOARD_CELLS,
   DEFAULT_BOARD_CONFIG,
 } from "../server/game/board.js";
-import type { Rule } from "../server/game/rules.js";
+import { tileMatchesRule, type Rule } from "../server/game/rules.js";
 
 const RULES: Rule[] = [
   { kind: "multiples", k: 3 },
@@ -40,12 +40,11 @@ describe("generateBoard - acceptance A02 across 1000 seeds per rule", () => {
         // At least one valid tile exists (reachability trivial: no walls).
         expect(actualValid).toBeGreaterThanOrEqual(1);
 
-        // The .valid flag must agree with the rule for every tile.
-        for (const t of board.tiles) {
-          if (t.value === null) {
-            expect(t.valid).toBe(false);
-          }
-        }
+        // The .valid flag must agree with the rule for every tile (false for empty cells).
+        const wrongFlags = board.tiles.filter(
+          (t) => t.valid !== (t.value !== null && tileMatchesRule(t.value, rule)),
+        ).length;
+        expect(wrongFlags).toBe(0);
       }
     });
   }

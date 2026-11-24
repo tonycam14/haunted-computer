@@ -7,7 +7,10 @@
  * Movement model (single-screen platformer):
  *  - Horizontal: step left/right into a non-solid cell IF the player is
  *    supported (standing on solid/ladder) or currently on a ladder.
- *  - Ladders: move up/down while on a ladder cell (or onto a ladder).
+ *  - Ladders: move down onto/along a ladder. Move up when the cell above is
+ *    not solid and either the current cell or the cell above is a ladder (you
+ *    can climb off a ladder's top and grab a ladder from the floor below it).
+ *    Mirrors canClimbUp() in web-shell/crypt-engine.js.
  *  - Falling: if a player is in a non-solid, non-ladder cell with no support
  *    below, they fall until they land on solid ground (or a ladder) or hit the
  *    floor. We model reachability over "stable" positions where the player can
@@ -108,45 +111,56 @@ function key(x: number, y: number): string {
   return `${x},${y}`;
 }
 
+export interface Pos {
+  x: number;
+  y: number;
+}
+
+/** Successor rest positions of one input from (x, y). */
+export type MoveFn = (x: number, y: number) => Pos[];
+
 /**
- * Computes the set of rest positions reachable from spawn under the movement
- * model. BFS over settled positions, expanding by: move left, move right,
- * climb up (if on/into ladder), climb down (if on/into ladder).
+ * The rest positions one input (left, right, down, up) moves the player to from
+ * the rest position (x, y), under the movement model above.
  */
-export function reachableCells(map: CryptMap): Set<string> {
-  const start = settle(map, map.spawn.x, map.spawn.y);
-  if (!start) return new Set();
+export function moveTargets(map: CryptMap, x: number, y: number): Pos[] {
+  const onLadder = isLadder(at(map, x, y));
+  const candidates: Array<Pos | null> = [];
 
-  const visited = new Set<string>();
-  const queue: Array<{ x: number; y: number }> = [start];
-  visited.add(key(start.x, start.y));
+  // Move left / right (into passable), then settle (handles falling).
+  if (isPassable(at(map, x - 1, y))) candidates.push(settle(map, x - 1, y));
+  if (isPassable(at(map, x + 1, y))) candidates.push(settle(map, x + 1, y));
 
+  // Climb down: if the cell below is a ladder (step onto it) or we are on a
+  // ladder with ladder/passable below.
+  if (isLadder(at(map, x, y + 1))) {
+    candidates.push({ x, y: y + 1 });
+  } else if (onLadder && isPassable(at(map, x, y + 1))) {
+    // Step off the bottom of a ladder into open air -> fall and settle.
+    candidates.push(settle(map, x, y + 1));
+  }
+
+  // Climb up: the cell above is open and we are on a ladder (climbing, or
+  // stepping off its top) or the cell above is a ladder (grabbing it).
+  const above = at(map, x, y - 1);
+  if (isPassable(above) && (onLadder || isLadder(above))) {
+    candidates.push(settle(map, x, y - 1));
+  }
+
+  const out: Pos[] = [];
+  for (const c of candidates) {
+    if (c && !(c.x === x && c.y === y) && !out.some((o) => o.x === c.x && o.y === c.y)) out.push(c);
+  }
+  return out;
+}
+
+/** Breadth-first search over rest positions from `start`. */
+export function reachableFrom(start: Pos, next: MoveFn): Set<string> {
+  const visited = new Set<string>([key(start.x, start.y)]);
+  const queue: Pos[] = [start];
   while (queue.length > 0) {
     const cur = queue.shift()!;
-    const { x, y } = cur;
-    const onLadder = isLadder(at(map, x, y));
-
-    const candidates: Array<{ x: number; y: number } | null> = [];
-
-    // Move left / right (into passable), then settle (handles falling).
-    if (isPassable(at(map, x - 1, y))) candidates.push(settle(map, x - 1, y));
-    if (isPassable(at(map, x + 1, y))) candidates.push(settle(map, x + 1, y));
-
-    // Climb up: only if currently on a ladder and the cell above is a ladder.
-    if (onLadder && isLadder(at(map, x, y - 1))) {
-      candidates.push({ x, y: y - 1 });
-    }
-    // Climb down: if the cell below is a ladder (step onto it) or we are on a
-    // ladder with ladder/passable below.
-    if (isLadder(at(map, x, y + 1))) {
-      candidates.push({ x, y: y + 1 });
-    } else if (onLadder && isPassable(at(map, x, y + 1))) {
-      // Step off the bottom of a ladder into open air -> fall and settle.
-      candidates.push(settle(map, x, y + 1));
-    }
-
-    for (const c of candidates) {
-      if (!c) continue;
+    for (const c of next(cur.x, cur.y)) {
       const k = key(c.x, c.y);
       if (!visited.has(k)) {
         visited.add(k);
@@ -154,8 +168,42 @@ export function reachableCells(map: CryptMap): Set<string> {
       }
     }
   }
-
   return visited;
+}
+
+/** The rest position the player starts at (spawn after gravity). */
+export function spawnRest(map: CryptMap): Pos | null {
+  return settle(map, map.spawn.x, map.spawn.y);
+}
+
+/**
+ * Computes the set of rest positions reachable from spawn under the movement
+ * model. BFS over settled positions, expanding by: move left, move right,
+ * climb up, climb down. `next` defaults to the server movement model; callers
+ * may pass another implementation (for example the browser engine's).
+ */
+export function reachableCells(map: CryptMap, next: MoveFn = (x, y) => moveTargets(map, x, y)): Set<string> {
+  const start = spawnRest(map);
+  if (!start) return new Set();
+  return reachableFrom(start, next);
+}
+
+/**
+ * Soft-lock check: every rest position reachable from spawn must itself be able
+ * to reach the spawn, every candle and the exit. Returns the positions that
+ * cannot (empty when the map has no soft-lock).
+ */
+export function findSoftLocks(map: CryptMap, next: MoveFn = (x, y) => moveTargets(map, x, y)): Pos[] {
+  const start = spawnRest(map);
+  if (!start) return [];
+  const goals = [start, ...map.candles, map.exit].map((g) => key(g.x, g.y));
+  const locks: Pos[] = [];
+  for (const k of reachableFrom(start, next)) {
+    const [x, y] = k.split(",").map(Number);
+    const from = reachableFrom({ x, y }, next);
+    if (!goals.every((g) => from.has(g))) locks.push({ x, y });
+  }
+  return locks;
 }
 
 export interface CryptValidation {
@@ -164,10 +212,12 @@ export interface CryptValidation {
   totalCandles: number;
   exitReachable: boolean;
   missing: Array<{ kind: "candle" | "exit"; x: number; y: number }>;
+  /** Reachable positions from which spawn, a candle or the exit is unreachable. */
+  softLocks: Pos[];
 }
 
-export function validateCryptMap(map: CryptMap): CryptValidation {
-  const reachable = reachableCells(map);
+export function validateCryptMap(map: CryptMap, next?: MoveFn): CryptValidation {
+  const reachable = reachableCells(map, next);
   const missing: CryptValidation["missing"] = [];
 
   let reachableCandles = 0;
@@ -178,12 +228,14 @@ export function validateCryptMap(map: CryptMap): CryptValidation {
 
   const exitReachable = reachable.has(key(map.exit.x, map.exit.y));
   if (!exitReachable) missing.push({ kind: "exit", x: map.exit.x, y: map.exit.y });
+  const softLocks = findSoftLocks(map, next);
 
   return {
-    ok: reachableCandles === map.candles.length && exitReachable,
+    ok: reachableCandles === map.candles.length && exitReachable && softLocks.length === 0,
     reachableCandles,
     totalCandles: map.candles.length,
     exitReachable,
     missing,
+    softLocks,
   };
 }

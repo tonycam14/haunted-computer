@@ -23,8 +23,10 @@
         <div id="collapse" aria-hidden="true"></div>
 
         <!-- Terminal output + prompt. Everything is typed; nothing is clicked. -->
-        <div id="terminal" role="log" aria-live="polite">
-          <div id="output"></div>
+        <!-- Only the finished backlog is a live region; the prompt and the typed
+             echo are not, so keystrokes are never announced one by one. -->
+        <div id="terminal">
+          <div id="output" role="log" aria-live="polite"></div>
           <div id="prompt-line" class="prompt-line">
             <span id="ps1" class="ps1">HOLLOW:\&gt;</span>
             <span id="input-echo" class="input-echo"></span><span id="cursor" class="cursor">█</span>
@@ -33,20 +35,11 @@
 
         <!-- Canvas layer for the grid/maze games, drawn in a retro pixel style. -->
         <canvas id="game-canvas" class="hidden" width="640" height="400" aria-label="game screen"></canvas>
+        <!-- Screen-reader mirror of the canvas games' status (rule, hearts, messages). -->
+        <div id="game-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
         <!-- Scare overlay. -->
         <div id="scare" class="hidden" aria-hidden="true"></div>
-
-        <!-- Hidden input to capture keystrokes on mobile/focus. -->
-        <input
-          id="keygrab"
-          type="text"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="off"
-          spellcheck="false"
-          aria-hidden="true"
-        />
       </div>
       <div id="brand">HOLLOW II</div>
       <div id="power-led" aria-hidden="true"></div>

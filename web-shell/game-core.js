@@ -11,7 +11,10 @@ export class SeededRng {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
-  nextInt(min, max) { return min + Math.floor(this.next() * (max - min + 1)); }
+  nextInt(min, max) {
+    if (max < min) throw new Error(`nextInt: max (${max}) < min (${min})`);
+    return min + Math.floor(this.next() * (max - min + 1));
+  }
   shuffle(arr) {
     for (let i = arr.length - 1; i > 0; i--) {
       const j = this.nextInt(0, i);
@@ -19,7 +22,10 @@ export class SeededRng {
     }
     return arr;
   }
-  pick(arr) { return arr[this.nextInt(0, arr.length - 1)]; }
+  pick(arr) {
+    if (arr.length === 0) throw new Error("pick: empty array");
+    return arr[this.nextInt(0, arr.length - 1)];
+  }
 }
 
 export function isMultiple(v, k) {
@@ -56,14 +62,17 @@ export function ruleLabel(rule) {
 
 export const BOARD_COLS = 6, BOARD_ROWS = 5, BOARD_CELLS = 30;
 
+// Inclusive operand range per operator for random expression tiles.
+// Mirrors EXPRESSION_OPERAND_RANGE in server/game/board.ts.
+export const EXPRESSION_OPERAND_RANGE = { "+": [1, 20], "-": [1, 20], "*": [1, 9] };
+
 export function makeTile(rng, rule, wantValid, cfg) {
   for (let a = 0; a < 200; a++) {
     let candidate;
     if (rule.kind === "expression") {
       const op = rng.pick(["+", "-", "*"]);
-      let x, y;
-      if (op === "*") { x = rng.nextInt(1, 9); y = rng.nextInt(1, 9); }
-      else { x = rng.nextInt(1, 20); y = rng.nextInt(1, 20); }
+      const [lo, hi] = EXPRESSION_OPERAND_RANGE[op];
+      const x = rng.nextInt(lo, hi), y = rng.nextInt(lo, hi);
       candidate = { type: "expr", expr: { a: x, op, b: y } };
     } else {
       candidate = { type: "int", value: rng.nextInt(cfg.valueMin, cfg.valueMax) };
@@ -73,7 +82,22 @@ export function makeTile(rng, rule, wantValid, cfg) {
   // fallback
   if (rule.kind === "multiples") return { type: "int", value: wantValid ? rule.k : (rule.k > 1 ? rule.k + 1 : 3) };
   if (rule.kind === "primes") return { type: "int", value: wantValid ? 7 : 4 };
-  return { type: "expr", expr: { a: wantValid ? rule.target : rule.target + 1, op: "+", b: 0 } };
+  return { type: "expr", expr: fallbackExpression(rng, rule.target, wantValid) };
+}
+
+// Authored fallback expressions (no 0 operand, so never a "12+0" giveaway).
+// Mirrors FALLBACK_EXPRESSIONS in server/game/board.ts exactly.
+export const FALLBACK_EXPRESSIONS = [
+  { a: 3, op: "*", b: 4 }, { a: 2, op: "*", b: 6 }, { a: 7, op: "+", b: 5 }, { a: 9, op: "+", b: 3 },
+  { a: 20, op: "-", b: 8 }, { a: 15, op: "-", b: 3 }, { a: 3, op: "*", b: 5 }, { a: 2, op: "*", b: 5 },
+  { a: 7, op: "+", b: 6 }, { a: 8, op: "+", b: 3 }, { a: 20, op: "-", b: 9 }, { a: 15, op: "-", b: 2 },
+];
+
+export function fallbackExpression(rng, target, wantValid) {
+  const fits = FALLBACK_EXPRESSIONS.filter((e) => (evaluateExpression(e) === target) === wantValid);
+  if (fits.length > 0) return { ...rng.pick(fits) };
+  if (wantValid) return target !== 1 ? { a: target - 1, op: "+", b: 1 } : { a: 2, op: "-", b: 1 };
+  return { a: target !== 0 ? target : 1, op: "+", b: 1 };
 }
 
 export function generateBoard(seed, rule, config = {}) {
@@ -89,7 +113,17 @@ export function generateBoard(seed, rule, config = {}) {
   while (pi < invalidCount && c < order.length) { tiles[order[c++]] = { value: makeTile(rng, rule, false, cfg), valid: false }; pi++; }
   const empties = [];
   for (let i = 0; i < BOARD_CELLS; i++) if (tiles[i].value === null) empties.push(i);
-  const startCell = rng.pick(empties);
+  let startCell;
+  if (empties.length === 0) {
+    // Impossible config guard (mirrors the server): clear the last placed tile.
+    const victim = order[order.length - 1];
+    const wasValid = tiles[victim].valid;
+    tiles[victim] = { value: null, valid: false };
+    if (wasValid) pv = Math.max(0, pv - 1); else pi = Math.max(0, pi - 1);
+    startCell = victim;
+  } else {
+    startCell = rng.pick(empties);
+  }
   return {
     cols: BOARD_COLS, rows: BOARD_ROWS, tiles,
     playerStart: { x: startCell % BOARD_COLS, y: Math.floor(startCell / BOARD_COLS) },

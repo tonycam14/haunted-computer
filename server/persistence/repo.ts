@@ -13,11 +13,31 @@ export interface ProfileRow {
   witnessed: string[]; // story beats the player has seen
 }
 
+/** Thrown when a run id does not exist. The API maps it to 404. */
+export class NoSuchRunError extends Error {
+  constructor(runId: string) {
+    super(`No such run: ${runId}`);
+    this.name = "NoSuchRunError";
+  }
+}
+
+export interface StoredEvent {
+  runId: string | null;
+  kind: string;
+  /** The response committed with the event, or null for events stored before migration 3. */
+  result: unknown | null;
+}
+
 export class Repo {
   constructor(private db: DB) {}
 
   private now(): string {
     return new Date().toISOString();
+  }
+
+  /** Runs fn in one SQLite transaction; any throw rolls everything back. */
+  transaction<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
   }
 
   getProfile(): ProfileRow {
@@ -117,7 +137,7 @@ export class Repo {
   }): { ok: true; revision: number } | { ok: false; conflict: true; latestRevision: number } {
     const tx = this.db.transaction(() => {
       const run = this.getRun(input.runId);
-      if (!run) throw new Error(`No such run: ${input.runId}`);
+      if (!run) throw new NoSuchRunError(input.runId);
       if (run.revision !== input.expectedRevision) {
         return { ok: false as const, conflict: true as const, latestRevision: run.revision };
       }
@@ -155,6 +175,18 @@ export class Repo {
     return row ? JSON.parse(row.state_json) : null;
   }
 
+  getEvent(eventId: string): StoredEvent | undefined {
+    const row = this.db
+      .prepare("SELECT run_id, kind, result_json FROM events WHERE event_id = ?")
+      .get(eventId) as { run_id: string | null; kind: string; result_json: string | null } | undefined;
+    if (!row) return undefined;
+    return {
+      runId: row.run_id,
+      kind: row.kind,
+      result: row.result_json === null ? null : JSON.parse(row.result_json),
+    };
+  }
+
   /**
    * Commits an event idempotently. If the event_id was already committed,
    * returns the stored result rather than applying it twice (spec: duplicate
@@ -165,18 +197,25 @@ export class Repo {
     runId: string | null;
     kind: string;
     payload: Record<string, unknown>;
-  }): { duplicate: boolean; kind: string } {
-    const existing = this.db.prepare("SELECT kind FROM events WHERE event_id = ?").get(input.eventId) as
-      | { kind: string }
-      | undefined;
-    if (existing) return { duplicate: true, kind: existing.kind };
+    result?: unknown;
+  }): { duplicate: boolean; kind: string; result: unknown | null } {
+    const existing = this.getEvent(input.eventId);
+    if (existing) return { duplicate: true, kind: existing.kind, result: existing.result };
 
+    const result = input.result ?? null;
     this.db
       .prepare(
-        "INSERT INTO events (event_id, run_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO events (event_id, run_id, kind, payload, created_at, result_json) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(input.eventId, input.runId, input.kind, JSON.stringify(input.payload), this.now());
-    return { duplicate: false, kind: input.kind };
+      .run(
+        input.eventId,
+        input.runId,
+        input.kind,
+        JSON.stringify(input.payload),
+        this.now(),
+        result === null ? null : JSON.stringify(result),
+      );
+    return { duplicate: false, kind: input.kind, result };
   }
 
   /** Newest active run for a game that has a saved snapshot, or null. */

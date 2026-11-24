@@ -10,7 +10,7 @@ import {
 } from "/core.js";
 import {
   print, input, showCanvas, clearCanvas, canvasText, ctx, canvas, readLine, showPrompt,
-  cancelLine, ESC_SENTINEL, focusLossHooks,
+  cancelLine, ESC_SENTINEL, focusLossHooks, announce,
 } from "/term.js";
 import { sfx, applyVolume, duckSilence } from "/audio.js";
 import { playScare } from "/scare.js";
@@ -21,26 +21,55 @@ import * as CR from "/crypt-engine.js";
 import * as TE from "/terminal-engine.js";
 import * as SM from "/step-mode.js";
 import * as OD from "/odell-engine.js";
-import { createOdellView } from "/odell-view.js";
+import { createOdellView, MENU_LABELS } from "/odell-view.js";
+
+// Small canvas text (hints, footers, inactive status) uses the terminal's dim
+// green: 7.8:1 on the screen background, so it stays readable at 9-12 px.
+const DIM = "#58b87a";
 
 // ---------- shared canvas loop with pause ----------
 // Esc pauses (cooldowns/timers freeze because the engine is simply not ticked).
 // Losing window focus also pauses and stays paused until the player acts.
+// Resolves with the reason passed to finish(): a game event, "quit", or
+// "error" when update/draw/onKey threw. Callers treat "error" like a quit
+// (progress saved, back to the shell), never as a failure or a scare.
+const PAUSE_SAVE_GAP_MS = 1000;
 function canvasLoop({ update, draw, onKey, onPause, onQuitPaused }) {
   return new Promise((resolve) => {
     let paused = false, raf = 0, last = performance.now(), over = false;
+    let lastPauseSave = -Infinity, pauseSaveTimer = 0;
 
     const finish = (reason) => {
       if (over) return; over = true;
       cancelAnimationFrame(raf);
+      clearTimeout(pauseSaveTimer);
       input.keyHandler = null; input.onEscape = null;
       focusLossHooks.length = 0;
       resolve(reason);
     };
+    const crash = (err) => {
+      if (over) return;
+      console.warn("HOLLOW II disk error:", err);
+      try { if (onQuitPaused) onQuitPaused(); } catch { /* the save is best effort */ }
+      finish("error");
+    };
+    // Pause saves are forced writes, so they are throttled to one per second
+    // (with one trailing save) however fast pause is toggled.
+    const savePaused = () => {
+      if (!onPause) return;
+      const wait = PAUSE_SAVE_GAP_MS - (performance.now() - lastPauseSave);
+      if (wait <= 0) { lastPauseSave = performance.now(); onPause(); return; }
+      if (pauseSaveTimer) return;
+      pauseSaveTimer = setTimeout(() => {
+        pauseSaveTimer = 0;
+        if (over || !paused) return;
+        lastPauseSave = performance.now(); onPause();
+      }, wait);
+    };
     const setPaused = (p) => {
       if (over || paused === p) return;
       paused = p;
-      if (p && onPause) onPause();
+      if (p) savePaused();
     };
 
     input.onEscape = () => setPaused(!paused);
@@ -55,19 +84,46 @@ function canvasLoop({ update, draw, onKey, onPause, onQuitPaused }) {
         else if (k === " " || k === "enter") { e.preventDefault(); setPaused(false); }
         return;
       }
-      onKey(e, finish);
+      try { onKey(e, finish); } catch (err) { crash(err); }
     };
 
     const frame = (now) => {
       if (over) return;
       const dt = Math.min(250, now - last); last = now;
-      if (!paused) update(dt, finish);
-      draw(paused);
-      if (paused) drawPauseOverlay();
+      try {
+        if (!paused) update(dt, finish);
+        draw(paused);
+        if (paused) drawPauseOverlay();
+      } catch (err) { crash(err); return; }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
   });
+}
+
+// Mirrors a canvas game's status into the screen-reader live region. Each part
+// is announced only when it changes, never every frame.
+function statusMirror() {
+  const last = {};
+  return (parts) => {
+    const changed = [];
+    for (const [k, v] of Object.entries(parts)) {
+      if (v && last[k] !== v) changed.push(v);
+      last[k] = v;
+    }
+    if (changed.length) announce(changed.join(" "));
+  };
+}
+const heartsText = (n) => `${n} ${n === 1 ? "heart" : "hearts"} left.`;
+const PAUSED_TEXT = "Paused. Escape or Space resumes. Q quits the disk. M toggles sound.";
+
+// A static outline around the player while immune, used instead of blinking
+// under reduced motion.
+function immuneOutline(x, y, size) {
+  ctx.save();
+  ctx.strokeStyle = "#d8ffe4"; ctx.lineWidth = 2;
+  ctx.strokeRect(x - 3, y - 3, size + 6, size + 6);
+  ctx.restore();
 }
 
 function drawPauseOverlay() {
@@ -128,9 +184,18 @@ export async function playNumberCrunch(resume = null) {
     }
   };
 
+  const mirror = statusMirror();
   const reason = await canvasLoop({
     update: (dt, finish) => react(CE.tick(s, dt), finish),
-    draw: (paused) => drawCrunch(s, paused),
+    draw: (paused) => {
+      drawCrunch(s);
+      mirror({
+        rule: `Stage ${s.stageIndex + 1} of 3. ${ruleLabel(s.rule)}.`,
+        hearts: heartsText(s.hearts),
+        message: s.message,
+        pause: paused ? PAUSED_TEXT : "",
+      });
+    },
     onKey: (e, finish) => {
       const k = e.key.toLowerCase();
       if (MOVE_KEYS[k]) { e.preventDefault(); sfx.move(); react(CE.move(s, ...MOVE_KEYS[k]), finish); }
@@ -142,7 +207,10 @@ export async function playNumberCrunch(resume = null) {
     onQuitPaused: () => saveSnapshot(runId, CE.snapshot(s), "paused", s.now, true),
   });
 
-  if (reason === "quit") { showCanvas(false); return { outcome: "quit", score: s.score }; }
+  if (reason === "quit" || reason === "error") {
+    showCanvas(false);
+    return { outcome: "quit", score: s.score, skipped: reason === "error" };
+  }
   if (reason === "won") {
     sfx.win();
     await commitComplete(runId, "number-crunch", "frag-number-crunch", s.score);
@@ -154,7 +222,7 @@ export async function playNumberCrunch(resume = null) {
   return { outcome: "failed", score: s.score, flavor, repeated, detail: `stage ${s.stageIndex + 1}` };
 }
 
-function drawCrunch(s, paused) {
+function drawCrunch(s) {
   clearCanvas();
   const padTop = 78, cols = CE.COLS, rows = CE.ROWS;
   const cell = Math.min((canvas.width - 80) / cols, (canvas.height - padTop - 54) / rows);
@@ -162,12 +230,12 @@ function drawCrunch(s, paused) {
   const t = s.now;
 
   canvasText(ruleLabel(s.rule), canvas.width / 2, 12, 20, "#4dff7a", "center");
-  canvasText(`STAGE ${s.stageIndex + 1}/3 · ${s.difficulty.toUpperCase()}`, 36, 42, 12, "#1f7a3a");
+  canvasText(`STAGE ${s.stageIndex + 1}/3 · ${s.difficulty.toUpperCase()}`, 36, 42, 12, DIM);
   canvasText(`SCORE ${s.score}`, canvas.width / 2, 42, 14, "#ffb000", "center");
   canvasText("\u2665".repeat(s.hearts) + "\u00b7".repeat(3 - s.hearts), canvas.width - 36, 40, 16, "#ff4136", "right");
   const hint = s.costume === "pumpkin" ? `Q ${s.pumpkinUsed ? "USED" : "READY"}` : `Q ${CE.abilityStatus(s)}`;
   canvasText(`${s.costume.toUpperCase()}  ${hint}`, canvas.width / 2, 60, 11,
-    CE.abilityStatus(s) === "READY" ? "#7dffa0" : "#1f7a3a", "center");
+    CE.abilityStatus(s) === "READY" ? "#7dffa0" : DIM, "center");
 
   const mutCells = new Set(s.mutating.map((m) => m.cell));
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
@@ -191,16 +259,18 @@ function drawCrunch(s, paused) {
     drawSprite(ctx, SPRITES[ENEMY_SPRITE[en.type]], gx, gy, sc);
     if (en.telegraph) canvasText("!", gx + sc * 3, gy - sc * 4, sc * 5, "#ffb000");   // visible telegraph
   }
-  const blink = CE.isImmune(s) && Math.floor(t / 150) % 2 === 1;
+  // Immunity blinks the player; reduced motion shows a steady outline instead.
+  const immune = CE.isImmune(s);
+  const blink = immune && !settings.reducedMotion && Math.floor(t / 200) % 2 === 1;
+  const px = ox + s.player.x * cell + (cell - sc * 8) / 2, py = oy + s.player.y * cell + (cell - sc * 8) / 2;
   if (!blink) {
     ctx.globalAlpha = CE.isPhasing(s) ? 0.45 : 1;
-    drawSprite(ctx, SPRITES[COSTUME_SPRITE[s.costume] || "player"], ox + s.player.x * cell + (cell - sc * 8) / 2,
-      oy + s.player.y * cell + (cell - sc * 8) / 2, sc);
+    drawSprite(ctx, SPRITES[COSTUME_SPRITE[s.costume] || "player"], px, py, sc);
     ctx.globalAlpha = 1;
   }
+  if (immune && settings.reducedMotion) immuneOutline(px, py, sc * 8);
   canvasText(s.message, canvas.width / 2, canvas.height - 40, 13, "#7dffa0", "center");
-  canvasText("ARROWS/WASD move · SPACE eat · Q costume power · ESC pause", canvas.width / 2, canvas.height - 18, 10, "#1f7a3a", "center");
-  void paused;
+  canvasText("ARROWS/WASD move · SPACE eat · Q costume power · ESC pause", canvas.width / 2, canvas.height - 18, 10, DIM, "center");
 }
 
 // ============================================================================
@@ -214,7 +284,7 @@ export async function playCryptRunner(content, resume = null) {
   } else {
     const seed = (Math.random() * 2 ** 32) >>> 0;
     s = CR.createCryptRun(content);
-    runId = await newRun("crypt-runner", seed, settings.costume, settings.difficulty);
+    runId = await newRun("crypt-runner", seed, settings.costume, settings.difficulty, content.contentVersion);
   }
   await saveSnapshot(runId, CR.snapshot(s), "playing", s.now, true);
 
@@ -228,9 +298,19 @@ export async function playCryptRunner(content, resume = null) {
     }
   };
 
+  const mirror = statusMirror();
   const reason = await canvasLoop({
     update: (dt, finish) => react(CR.tick(s, dt), finish),
-    draw: () => drawCrypt(s),
+    draw: (paused) => {
+      drawCrypt(s);
+      mirror({
+        map: `Crypt ${s.mapIndex + 1} of ${s.content.maps.length}.`,
+        hearts: heartsText(s.hearts),
+        candles: `Candles ${s.collected} of ${s.required}.`,
+        message: s.message,
+        pause: paused ? PAUSED_TEXT : "",
+      });
+    },
     onKey: (e, finish) => {
       const k = e.key.toLowerCase();
       if (MOVE_KEYS[k]) { e.preventDefault(); sfx.move(); react(CR.movePlayer(s, ...MOVE_KEYS[k]), finish); }
@@ -241,7 +321,10 @@ export async function playCryptRunner(content, resume = null) {
     onQuitPaused: () => saveSnapshot(runId, CR.snapshot(s), "paused", s.now, true),
   });
 
-  if (reason === "quit") { showCanvas(false); return { outcome: "quit", score: s.score }; }
+  if (reason === "quit" || reason === "error") {
+    showCanvas(false);
+    return { outcome: "quit", score: s.score, skipped: reason === "error" };
+  }
   if (reason === "won") {
     sfx.win();
     await commitComplete(runId, "crypt-runner", "frag-crypt-runner", s.score);
@@ -278,11 +361,14 @@ function drawCrypt(s) {
     if (e.mode === "warn") canvasText("!", ox + e.x * cell + sc * 3, oy + e.y * cell - sc * 5, sc * 6, "#ff4136");
     else if (e.mode === "chase") canvasText("»", ox + e.x * cell + sc * 2, oy + e.y * cell - sc * 5, sc * 6, "#ffb000");
   }
-  const blink = CR.isImmune(s) && Math.floor(s.now / 150) % 2 === 1;
-  if (!blink) drawSprite(ctx, SPRITES[COSTUME_SPRITE[settings.costume] || "player"], ox + s.player.x * cell, oy + s.player.y * cell, sc);
+  const immune = CR.isImmune(s);
+  const blink = immune && !settings.reducedMotion && Math.floor(s.now / 200) % 2 === 1;
+  const px = ox + s.player.x * cell, py = oy + s.player.y * cell;
+  if (!blink) drawSprite(ctx, SPRITES[COSTUME_SPRITE[settings.costume] || "player"], px, py, sc);
+  if (immune && settings.reducedMotion) immuneOutline(px, py, sc * 8);
 
   canvasText(s.message, canvas.width / 2, canvas.height - 34, 12, "#7dffa0", "center");
-  canvasText("ARROWS/WASD move & climb · Q locked (cosmetic costume) · ESC pause", canvas.width / 2, canvas.height - 16, 9, "#1f7a3a", "center");
+  canvasText("ARROWS/WASD move & climb · Q locked (cosmetic costume) · ESC pause", canvas.width / 2, canvas.height - 16, 9, DIM, "center");
 }
 
 // ============================================================================
@@ -294,12 +380,18 @@ export async function playMissingDirectory(content, resume = null) {
   showCanvas(false);
   let state, runId;
   if (resume) {
-    state = resume.state; runId = resume.runId; adoptRun(runId, resume.revision);
+    // EXIT leaves a resumable run (failed + exited); only a real ending is final.
+    const saved = resume.state || {};
+    if (saved.exited) { saved.failed = false; delete saved.exited; }
+    // A saved run that already failed or completed has had its one outcome:
+    // never replay it, never commit it again, never play a second scare.
+    if (saved.failed || saved.completed) return { outcome: "quit", score: 0, ended: true };
+    state = saved; runId = resume.runId; adoptRun(runId, resume.revision);
     print("Resuming your saved session...", "line-dim");
   } else {
     const seed = (Math.random() * 2 ** 32) >>> 0;
     state = TE.createTerminalState(content);
-    runId = await newRun("missing-directory", seed, settings.costume, settings.difficulty);
+    runId = await newRun("missing-directory", seed, settings.costume, settings.difficulty, content.contentVersion);
   }
   const save = (force = false) => saveSnapshot(runId, state, "playing", 0, force);
   await save(true);
@@ -358,7 +450,8 @@ export async function playStepMode(which, cryptContent) {
   const s = kind === "crunch"
     ? CE.createCrunchState({ seed, costume: settings.costume, difficulty: settings.difficulty })
     : CR.createCryptRun(cryptContent);
-  const runId = await newRun(gameId, seed, settings.costume, settings.difficulty);
+  const runId = await newRun(gameId, seed, settings.costume, settings.difficulty,
+    kind === "crypt" ? cryptContent.contentVersion : 1);
 
   print("");
   print(`STEP MODE: ${which === 1 ? "NUMBER CRUNCH AFTER DARK" : "CRYPT RUNNER"}`, "line-amber");
@@ -426,7 +519,7 @@ export async function playOdellLake(content, resume = null) {
   } else {
     const seed = (Math.random() * 2 ** 32) >>> 0;
     s = OD.createOdellRun(content, { seed });
-    runId = await newRun("odell-lake", seed, settings.costume, settings.difficulty);
+    runId = await newRun("odell-lake", seed, settings.costume, settings.difficulty, content.contentVersion);
   }
   await saveSnapshot(runId, OD.snapshot(s), "playing", 0, true);
 
@@ -434,7 +527,8 @@ export async function playOdellLake(content, resume = null) {
   // original's "go exploring" mode, where they are.
   const showNames = settings.difficulty === "beginner";
   const decideMs = ODELL_DECIDE_MS[settings.difficulty] ?? ODELL_DECIDE_MS.standard;
-  const view = createOdellView(content);
+  const view = createOdellView(content, { reducedMotion: settings.reducedMotion, intensity: settings.intensity });
+  const mirror = statusMirror();
   const sound = (k) => sfx[k]?.();
   const seeLine = () => (showNames ? `You see ${s.current.name}.` : "");
 
@@ -478,11 +572,19 @@ export async function playOdellLake(content, resume = null) {
         view.enter(s.current, s.species.id);
       }
     },
-    draw: () => view.draw(ctx, {
-      phase, sel, score: s.score, species: s.species.name, lines, showNames,
-      timerFrac: phase === "decide" ? Math.max(0, timer / decideMs) : phase === "enter" ? 1 : 0,
-      done: s.encounter, needed: s.needed,
-    }),
+    draw: (paused) => {
+      view.draw(ctx, {
+        phase, sel, score: s.score, species: s.species.name, lines, showNames,
+        timerFrac: phase === "decide" ? Math.max(0, timer / decideMs) : phase === "enter" ? 1 : 0,
+        done: s.encounter, needed: s.needed,
+      });
+      mirror({
+        species: `You are a ${s.species.name}.`,
+        lines: lines.filter(Boolean).join(" "),
+        choice: phase === "decide" ? `${MENU_LABELS[sel]} selected.` : "",
+        pause: paused ? PAUSED_TEXT : "",
+      });
+    },
     onKey: (e) => {
       if (phase !== "decide") return;
       const k = e.key.toLowerCase();
@@ -497,6 +599,8 @@ export async function playOdellLake(content, resume = null) {
   });
 
   // Quitting mid-animation cannot dodge an outcome that already happened.
+  // An internal error ("error") is always treated as a quit, never a scare.
+  if (reason === "error") { showCanvas(false); return { outcome: "quit", score: s.score, skipped: true }; }
   const result = reason === "quit" && s.status !== "playing" ? s.status : reason;
   if (result === "quit") { showCanvas(false); return { outcome: "quit", score: s.score }; }
   if (result === "won") {
@@ -507,7 +611,8 @@ export async function playOdellLake(content, resume = null) {
   }
 
   // Caught: the water goes silent, then the mouth (the deep_mouth scare).
-  await duckSilence(900);
+  // Intensity Off skips the silent beat; the scare itself is a still card then.
+  if (settings.intensity !== "off") await duckSilence(900);
   const { flavor, repeated } = await failureSequence(runId, "odell-lake",
     s.caughtBy === "lurker"
       ? `the shape below rose and took the ${s.species.name} after ${s.encounter} encounters`

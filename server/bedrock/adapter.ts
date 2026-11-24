@@ -10,7 +10,7 @@
  *    the authored fallback. This module throws; the caller catches.
  */
 import { z } from "zod";
-import type { AppConfig } from "../config.js";
+import { isValidRegion, type AppConfig } from "../config.js";
 import type { PersonaContent } from "../content/schemas.js";
 
 export const FlavorOutputSchema = z
@@ -36,6 +36,44 @@ export interface FlavorContext {
 
 const DEADLINE_MS = 4000;
 const MAX_OUTPUT_TOKENS = 120;
+
+/**
+ * Builds the Converse URL for a region and model. Throws unless the region is a
+ * plain AWS region name and the resulting host is exactly the Bedrock runtime
+ * host for that region, so a crafted region can never redirect the request.
+ */
+export function bedrockConverseUrl(region: string, modelId: string): URL {
+  if (!isValidRegion(region)) throw new Error("bedrock: invalid region");
+  const expectedHost = `bedrock-runtime.${region}.amazonaws.com`;
+  const url = new URL(`https://${expectedHost}/`);
+  url.pathname = `/model/${encodeURIComponent(modelId)}/converse`;
+  if (url.protocol !== "https:" || url.hostname !== expectedHost) {
+    throw new Error("bedrock: unexpected endpoint host");
+  }
+  return url;
+}
+
+/**
+ * Rejects when the signal aborts, even if the wrapped work ignores the signal,
+ * so the deadline always holds.
+ */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("bedrock: deadline exceeded"));
+    if (signal.aborted) return onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 /** Builds the bounded prompt. Deliberately excludes any sensitive host data. */
 function buildPrompt(persona: PersonaContent, ctx: FlavorContext): string {
@@ -83,16 +121,16 @@ export async function requestFlavor(
     throw new Error("flavor: missing region, model, or credential");
   }
 
+  // Validated before spending, so a bad region never burns budget or makes a request.
+  const url = bedrockConverseUrl(region, modelId);
+
   config.spendRequest();
 
-  const url = `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(
-    modelId,
-  )}/converse`;
   const body = buildConverseBody(buildPrompt(persona, ctx));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DEADLINE_MS);
-  try {
+  const attempt = async (): Promise<FlavorOutput> => {
     const res = await fetchImpl(url, {
       method: "POST",
       headers: {
@@ -116,6 +154,9 @@ export async function requestFlavor(
       throw new Error("flavor: eventId mismatch");
     }
     return validated;
+  };
+  try {
+    return await untilAborted(attempt(), controller.signal);
   } finally {
     clearTimeout(timer);
   }
@@ -129,13 +170,27 @@ function extractJson(text: string): unknown {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-/** Picks an authored fallback line for an event kind. Always available offline. */
+/** Used only if the persona content has no usable fallback line at all. */
+const LAST_RESORT_LINE: FlavorOutput["line"] = "The screen hums. Nobody answers.";
+
+/**
+ * Picks an authored fallback line for an event kind. Always available offline.
+ * Total: never throws, whatever the event kind (including "constructor" or
+ * "__proto__") and even if a pool is empty.
+ */
 export function fallbackLine(persona: PersonaContent, eventKind: string, eventId: string): FlavorOutput {
+  const pools = persona.fallbacks;
+  const usable = (kind: string) => {
+    if (!Object.hasOwn(pools, kind)) return undefined;
+    const pool = pools[kind];
+    return Array.isArray(pool) && pool.length > 0 ? pool : undefined;
+  };
   const pool =
-    persona.fallbacks[eventKind] ??
-    persona.fallbacks["failure_taunt"] ??
-    Object.values(persona.fallbacks)[0];
-  const choice = pool[0];
+    usable(eventKind) ??
+    usable("failure_taunt") ??
+    Object.keys(pools).map(usable).find((p) => p !== undefined);
+  const choice = pool?.[0];
+  if (!choice) return { eventId, line: LAST_RESORT_LINE, tone: "whisper" };
   return { eventId, line: choice.line, tone: choice.tone };
 }
 
@@ -191,14 +246,22 @@ const TEST_MESSAGES: Record<TestCategory, string> = {
   config: "Region, model and key are all required before testing.",
 };
 
+/** Connection-test deadline. Same bound as flavor requests. No retries. */
+export const TEST_DEADLINE_MS = 4000;
+
 export async function testConnection(config: AppConfig, fetchImpl: typeof fetch = fetch): Promise<TestResult> {
   const region = config.region, modelId = config.modelId, key = config.getCredential();
   if (!region || !modelId || !key) return { ok: false, category: "config", message: TEST_MESSAGES.config };
 
-  const url = `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(modelId)}/converse`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  let url: URL;
   try {
+    url = bedrockConverseUrl(region, modelId);
+  } catch {
+    return { ok: false, category: "config", message: "That region name is not valid. It looks like us-east-1." };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEST_DEADLINE_MS);
+  const attempt = async (): Promise<TestResult> => {
     const res = await fetchImpl(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -216,6 +279,9 @@ export async function testConnection(config: AppConfig, fetchImpl: typeof fetch 
     const body = (await res.json().catch(() => ({}))) as { message?: string; Message?: string };
     const category = classifyBedrockError(res.status, errorType, body.message ?? body.Message ?? "");
     return { ok: false, category, message: TEST_MESSAGES[category], status: res.status };
+  };
+  try {
+    return await untilAborted(attempt(), controller.signal);
   } catch {
     return { ok: false, category: "network", message: TEST_MESSAGES.network };
   } finally {

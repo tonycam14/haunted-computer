@@ -7,8 +7,8 @@
 // collisions (steering: product.md). It honors reduced motion and high contrast.
 // ============================================================================
 import { settings, sleep } from "/core.js";
-import { print, typeLine, clearScreen, showPrompt, screenEl } from "/term.js";
-import { sfx, startRoomHum } from "/audio.js";
+import { print, typeLine, clearScreen, showPrompt } from "/term.js";
+import { initAudio, sfx, startRoomHum } from "/audio.js";
 
 const bezel = () => document.getElementById("bezel");
 const screen = () => document.getElementById("screen");
@@ -18,16 +18,18 @@ const roomFigure = () => document.getElementById("room-figure");
 const reduced = () => settings.reducedMotion;
 
 // A skippable wait: resolves early if the player presses a key. Used so the
-// cold open and demo never trap a judge who wants to get moving.
-let skipPulse = false;
-export function pulseSkip() { skipPulse = true; }
+// cold open never traps a judge who wants to get moving. During the cold open
+// the skip is sticky: one keypress skips every remaining beat.
+let skipAll = false;
 async function hold(ms) {
-  skipPulse = false;
+  if (skipAll) return true;
   const end = performance.now() + (reduced() ? Math.min(ms, 400) : ms);
-  while (performance.now() < end && !skipPulse) await sleep(40);
-  const skipped = skipPulse; skipPulse = false;
-  return skipped;
+  while (performance.now() < end && !skipAll) await sleep(40);
+  return skipAll;
 }
+// Sound cues are dropped once the cold open is skipped, so the remaining beats
+// never fire all at once.
+const cue = (fn) => { if (!skipAll) fn(); };
 
 // ---------------------------------------------------------------------------
 // Lab degradation: the screen itself decays as the haunt level rises. Called
@@ -76,28 +78,29 @@ export async function coldOpen(returning) {
   clearScreen();
   const s = screen();
   s.classList.add("cold");
-  document.body.classList.add("reduced-motion-safe");
 
-  // "Press any key" is honored throughout.
-  const onKey = (e) => { pulseSkip(); e.preventDefault(); e.stopImmediatePropagation(); };
+  // "Press any key" is honored throughout: one press skips the rest. The key is
+  // also the first user gesture, so it starts audio (term.js never sees it).
+  skipAll = false;
+  const onKey = (e) => { initAudio(); skipAll = true; e.preventDefault(); e.stopImmediatePropagation(); };
   document.addEventListener("keydown", onKey, true);
 
   try {
     await hold(500);
-    sfx.powerOn();
+    cue(() => sfx.powerOn());
     s.classList.remove("cold");
-    s.classList.add("warming");
+    if (!skipAll) s.classList.add("warming");
     startRoomHum();
     await hold(1200);
     s.classList.remove("warming");
 
     print("> establishing power ................ ok", "line-dim"); await hold(reduced() ? 150 : 420);
-    print("> spinning drive ................... ok", "line-dim"); sfx.drive(); await hold(reduced() ? 150 : 520);
+    print("> spinning drive ................... ok", "line-dim"); cue(() => sfx.drive()); await hold(reduced() ? 150 : 520);
     print("> reading last session ............. " + (returning ? "FOUND" : "none"), returning ? "line-amber" : "line-dim");
     await hold(reduced() ? 150 : 700);
 
     if (returning) {
-      sfx.heartbeat(0.6);
+      cue(() => sfx.heartbeat(0.6));
       await typeLineSkippable("> ...you came back.", "line-amber", 34);
       await hold(700);
     } else {
@@ -106,7 +109,7 @@ export async function coldOpen(returning) {
     }
 
     // A brief wrong-reflection flicker: the room shows an extra occupant.
-    if (!reduced()) {
+    if (!reduced() && !skipAll) {
       stageRoom().classList.add("show");
       sfx.drone(900, 0.5);
       await hold(650);
@@ -121,7 +124,7 @@ export async function coldOpen(returning) {
     print("");
   } finally {
     document.removeEventListener("keydown", onKey, true);
-    document.body.classList.remove("reduced-motion-safe");
+    skipAll = false;
   }
 }
 
@@ -132,18 +135,14 @@ const BANNER = [
   " |_||_|\\___/|____|____\\___/|_____|\\___|___|",
 ];
 async function bannerReveal() {
-  sfx.boot();
+  sfx.boot();   // the one cue that still plays after a skip: a short, quiet chime
   for (const l of BANNER) { print(l, "line-bright"); if (!reduced()) await hold(90); }
 }
 
+// A typewriter line that prints the rest instantly once skipped.
 async function typeLineSkippable(text, cls, speed) {
-  if (reduced() || skipPulse) { print(text, cls); return; }
-  // Race the typewriter against a skip.
-  let done = false;
-  const p = typeLine(text, cls, speed).then(() => { done = true; });
-  while (!done && !skipPulse) await sleep(30);
-  if (!done) { /* skip: let it finish instantly on next tick */ skipPulse = false; }
-  await p;
+  if (reduced() || skipAll) { print(text, cls); return; }
+  await typeLine(text, cls, speed, () => skipAll);
 }
 
 // ---------------------------------------------------------------------------
@@ -162,47 +161,43 @@ export async function guidedIntro(readLine) {
 // ---------------------------------------------------------------------------
 // SET-PIECE: behind the monitor. The signature scare, cinematic version.
 // The camera pulls back to reveal the whole room, a figure is standing beside
-// the monitor, a heartbeat rises, then a hard cut back in. Reduced motion uses a
-// straight cut to the figure with no travel. Skippable like every scare.
+// the monitor, a heartbeat rises, then a hard cut back in. Skippable like every
+// scare. Reduced motion, Off and quiet mode never get here: scare.js plays the
+// static figure card instead. Mild keeps the pull-back but drops the rotation
+// and the shake, halves the heartbeat and fits the beats into `total`.
 // ---------------------------------------------------------------------------
-export async function behindMonitorSetpiece(scareEl, waitFn, total) {
+export async function behindMonitorSetpiece(scareEl, waitFn, total, { mild = false } = {}) {
   const b = bezel(), room = stageRoom(), fig = roomFigure();
   scareEl.style.background = "transparent";   // we want to SEE the room, not a black card
   fig.textContent = FIGURE_ART.join("\n");
 
-  if (reduced()) {
-    // Cut straight to the figure, no camera move.
-    room.classList.add("show");
-    fig.classList.add("show", "near");
-    sfx.reveal();
-    scareEl.innerHTML = '<div class="scare-caption">Someone has been standing right there.</div>';
-    await waitFn(Math.min(total, 1800));
-    fig.classList.remove("show", "near"); room.classList.remove("show");
-    return;
-  }
+  const beats = [500, 900, 500, 500, Math.max(400, total - 2400), 450];
+  const k = mild ? total / beats.reduce((a, n) => a + n, 0) : 1;
+  const beat = (i) => waitFn(Math.round(beats[i] * k));
+  const pulse = mild ? 0.5 : 1;
 
   // 1. The terminal goes quiet and dims.
   sfx.drone(1600, 0.7);
-  await waitFn(500);
+  await beat(0);
   // 2. The camera pulls back; the room fades in around the monitor.
   room.classList.add("show");
-  b.classList.add("pulled");
-  await waitFn(900);
+  b.classList.add(mild ? "pulled-flat" : "pulled");
+  await beat(1);
   // 3. The figure resolves beside the monitor; heartbeat climbs.
   fig.classList.add("show");
-  sfx.heartbeat(0.7);
-  await waitFn(500);
+  sfx.heartbeat(0.7 * pulse);
+  await beat(2);
   fig.classList.add("near");
-  sfx.heartbeat(1);
-  await waitFn(500);
+  sfx.heartbeat(1 * pulse);
+  await beat(3);
   // 4. Reveal line, one beat, then a hard cut back into the screen.
   scareEl.innerHTML = '<div class="scare-caption">Someone has been standing right there.</div>';
   sfx.reveal();
-  await waitFn(Math.max(400, total - 2400));
-  b.classList.add("shake");
-  b.classList.remove("pulled");
+  await beat(4);
+  if (!mild) b.classList.add("shake");
+  b.classList.remove("pulled", "pulled-flat");
   fig.classList.remove("near");
-  await waitFn(450);
+  await beat(5);
   // 5. Clean up; at peak haunt applyHaunt() may re-show the lingering figure.
   fig.classList.remove("show");
   room.classList.remove("show");

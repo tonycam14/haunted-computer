@@ -9,8 +9,11 @@
 //     leaves the tile, and grants 1000 ms of collision immunity.
 //  2. Enemy collision is ignored while immune.
 //  3. Otherwise, an active unconsumed Ghost phase absorbs exactly one collision.
+//     The absorbed enemy is then ignored until it leaves the player's cell (or
+//     the player leaves it), so the same contact cannot hit a tick later.
 //  4. Otherwise the collision costs one heart, grants 1500 ms immunity and
-//     relocates the player to a safe empty tile.
+//     relocates the player to the cell farthest from every enemy (never onto an
+//     enemy; empty cells win ties).
 //  5. Zero hearts => status "failed". After that every input/tick is ignored.
 //
 // ABILITIES (key Q): cooldowns start on activation.
@@ -36,10 +39,17 @@ export const MUTATE_WARN_MS = 700;
 export const MUTATE_EVERY_MS = 5000;
 export const ENEMY_INTERVAL = { beginner: 600, standard: 450, hard: 300 };
 
+// Mirrors content/games/number-crunch.json (tests/crunch-engine.test.ts asserts
+// they are equal, so the two cannot drift).
 export const STAGES = [
-  { rule: { kind: "multiples", k: 3 }, board: { valueMin: 1, valueMax: 30 }, enemies: ["sheet_ghost"] },
-  { rule: { kind: "primes" }, board: { valueMin: 2, valueMax: 40 }, enemies: ["sheet_ghost", "pumpkin_stalker"] },
-  { rule: { kind: "expression", target: 12 }, board: { valueMin: 1, valueMax: 30 },
+  { rule: { kind: "multiples", k: 3 },
+    board: { minValid: 8, maxValid: 12, minInvalid: 8, valueMin: 1, valueMax: 30 },
+    enemies: ["sheet_ghost"] },
+  { rule: { kind: "primes" },
+    board: { minValid: 8, maxValid: 12, minInvalid: 8, valueMin: 2, valueMax: 40 },
+    enemies: ["sheet_ghost", "pumpkin_stalker"] },
+  { rule: { kind: "expression", target: 12 },
+    board: { minValid: 8, maxValid: 12, minInvalid: 8, valueMin: 1, valueMax: 30 },
     enemies: ["sheet_ghost", "pumpkin_stalker", "bandage_beast"] },
 ];
 
@@ -61,6 +71,7 @@ export function createCrunchState({ seed, costume = "vampire", difficulty = "sta
     status: "playing", stageIndex: 0, now: 0, accMs: 0,
     lastMoveAt: -1e9, immuneUntil: 0, abilityReadyAt: 0,
     pumpkinUsed: false, highlightUntil: 0, phaseUntil: 0, phaseConsumed: false,
+    phasedEnemy: null,   // index in s.enemies of the enemy the ghost phase absorbed
     traps: [], mutating: [], stageStartedAt: 0, message: "",
     board: null, rule: null, player: null, enemies: [], rng: null,
   };
@@ -76,6 +87,7 @@ function loadStage(s) {
   s.player = { ...s.board.playerStart, facing: { x: 1, y: 0 } };
   s.traps = []; s.mutating = [];
   s.pumpkinUsed = false; s.highlightUntil = 0; s.phaseUntil = 0; s.phaseConsumed = false;
+  s.phasedEnemy = null;
   s.stageStartedAt = s.now;
   s.enemies = spawnEnemies(s, st.enemies);
 }
@@ -273,13 +285,22 @@ function stepMutation(s, e) {
 
 // ---------- damage and stage flow ----------
 
+const onPlayer = (s, e) => e.x === s.player.x && e.y === s.player.y;
+
 function checkCollisions(s) {
   if (s.status !== "playing") return [];
+  // The enemy the ghost phase absorbed stays harmless until the contact ends.
+  // s.enemies is fixed for a stage, so its index is a stable identity.
+  if (s.phasedEnemy != null) {
+    const absorbed = s.enemies[s.phasedEnemy];
+    if (!absorbed || !onPlayer(s, absorbed)) s.phasedEnemy = null;
+  }
   if (isImmune(s)) return [];
-  const hit = s.enemies.find((e) => e.x === s.player.x && e.y === s.player.y);
+  const hit = s.enemies.find((e, i) => i !== s.phasedEnemy && onPlayer(s, e));
   if (!hit) return [];
   if (isPhasing(s)) {
     s.phaseConsumed = true;
+    s.phasedEnemy = s.enemies.indexOf(hit);
     s.message = "The enemy passes through you.";
     return [{ type: "phase_absorb" }];
   }
@@ -299,12 +320,16 @@ function loseHeart(s) {
   return [{ type: "heart_lost" }];
 }
 
+// Every cell is a candidate except one an enemy stands on. Pick the largest
+// distance to the nearest enemy; on a tie an empty cell beats a tile, then the
+// first cell in row-major order wins (deterministic, no randomness).
 function relocatePlayer(s) {
-  let best = null, bestScore = -1;
+  let best = null, bestDist = 0, bestEmpty = false;
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-    if (s.board.tiles[idx(x, y)].value !== null) continue;
-    const d = Math.min(...s.enemies.map((e) => dist(x, y, e.x, e.y)));
-    if (d > bestScore) { bestScore = d; best = { x, y }; }
+    const d = Math.min(...s.enemies.map((e) => dist(x, y, e.x, e.y)));   // Infinity with no enemies
+    if (d === 0) continue;
+    const empty = s.board.tiles[idx(x, y)].value === null;
+    if (d > bestDist || (d === bestDist && empty && !bestEmpty)) { best = { x, y }; bestDist = d; bestEmpty = empty; }
   }
   if (!best) best = { ...s.board.playerStart };
   s.player.x = best.x; s.player.y = best.y;
@@ -332,7 +357,7 @@ export function snapshot(s) {
   const copy = JSON.parse(JSON.stringify({ ...s, rng: undefined, mutating: undefined }));
   copy.rngState = s.rng.state;
   copy.mutating = s.mutating.map((m) => ({ cell: m.cell, applyAt: m.applyAt, enemyIndex: s.enemies.indexOf(m.by) }));
-  copy.schemaVersion = 1;
+  copy.schemaVersion = 2;
   return copy;
 }
 
@@ -340,6 +365,7 @@ export function restore(snap) {
   const s = JSON.parse(JSON.stringify(snap));
   s.rng = new SeededRng(0); s.rng.state = snap.rngState;
   s.mutating = (snap.mutating || []).map((m) => ({ cell: m.cell, applyAt: m.applyAt, by: s.enemies[m.enemyIndex] }));
+  s.phasedEnemy = snap.phasedEnemy ?? null;   // absent in schemaVersion 1 snapshots
   delete s.rngState; delete s.schemaVersion;
   return s;
 }

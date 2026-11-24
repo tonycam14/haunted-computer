@@ -1,6 +1,16 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { openMemoryDatabase } from "../server/persistence/db.js";
-import { Repo } from "../server/persistence/repo.js";
+import { describe, it, expect, beforeEach, afterAll } from "vitest";
+import Database from "better-sqlite3";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDatabase, openMemoryDatabase, runMigrations } from "../server/persistence/db.js";
+import { migrations } from "../server/persistence/migrations.js";
+import { NoSuchRunError, Repo } from "../server/persistence/repo.js";
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
 
 let repo: Repo;
 
@@ -106,5 +116,71 @@ describe("persistence - reset scopes (A18)", () => {
     expect(after.fragments).toEqual([]);
     // Scores preserved.
     expect(repo.topScores("number-crunch")[0].score).toBe(999);
+  });
+});
+
+describe("persistence - migration 3 (events.result_json)", () => {
+  const columns = (db: Database.Database) =>
+    (db.prepare("PRAGMA table_info(events)").all() as Array<{ name: string }>).map((c) => c.name);
+  const version = (db: Database.Database) =>
+    (db.prepare("SELECT MAX(version) AS v FROM schema_migrations").get() as { v: number }).v;
+
+  it("adds a nullable result_json column, and re-running migrations is a no-op", () => {
+    const dir = mkdtempSync(join(tmpdir(), "haunted-mig-"));
+    dirs.push(dir);
+    const db = openDatabase(dir);
+    expect(columns(db)).toContain("result_json");
+    expect(version(db)).toBe(3);
+    runMigrations(db); // already current: nothing to apply, nothing throws
+    db.close();
+    const again = openDatabase(dir); // reopening the same file is safe too
+    expect(version(again)).toBe(3);
+    again.close();
+  });
+
+  it("upgrades a version-2 database; older events read back with a null result", () => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+    for (const m of migrations.filter((x) => x.version <= 2)) {
+      db.exec(m.up);
+      db.prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(m.version, "then");
+    }
+    db.prepare("INSERT INTO events (event_id, run_id, kind, payload, created_at) VALUES ('old', NULL, 'run_failed', '{}', 'then')").run();
+    runMigrations(db);
+    expect(version(db)).toBe(3);
+    const r = new Repo(db);
+    expect(r.getEvent("old")).toEqual({ runId: null, kind: "run_failed", result: null });
+    expect(r.commitEvent({ eventId: "old", runId: null, kind: "run_failed", payload: {} })).toEqual({
+      duplicate: true, kind: "run_failed", result: null,
+    });
+  });
+});
+
+describe("persistence - committed results and transactions", () => {
+  it("stores the committed result and returns it for a duplicate event id", () => {
+    repo.createRun({ id: "run-r", gameId: "number-crunch", contentVersion: 1, seed: 1 });
+    const result = { kind: "run_failed", hauntLevel: 1, scare: { scareId: "s", mode: "full" } };
+    repo.commitEvent({ eventId: "run-r:run_failed", runId: "run-r", kind: "run_failed", payload: {}, result });
+    const dup = repo.commitEvent({ eventId: "run-r:run_failed", runId: "run-r", kind: "run_failed", payload: {}, result: { other: true } });
+    expect(dup).toEqual({ duplicate: true, kind: "run_failed", result });
+  });
+
+  it("rolls back every write in a transaction that throws", () => {
+    repo.createRun({ id: "run-t", gameId: "number-crunch", contentVersion: 1, seed: 1 });
+    expect(() =>
+      repo.transaction(() => {
+        repo.commitEvent({ eventId: "t-1", runId: "run-t", kind: "run_failed", payload: {} });
+        repo.setRunStatus("run-t", "failed");
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+    expect(repo.getEvent("t-1")).toBeUndefined();
+    expect(repo.getRun("run-t")?.status).toBe("active");
+  });
+
+  it("saving a snapshot for an unknown run throws NoSuchRunError", () => {
+    expect(() =>
+      repo.saveSnapshot({ runId: "nope", expectedRevision: 0, schemaVersion: 1, logicalTick: 0, phase: "p", stateJson: "{}" }),
+    ).toThrow(NoSuchRunError);
   });
 });

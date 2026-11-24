@@ -11,13 +11,14 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import rateLimit from "@fastify/rate-limit";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
+import { STATUS_CODES } from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { AppConfig } from "../config.js";
+import { AppConfig, REGION_PATTERN } from "../config.js";
 import { openDatabase, resolveDataDir } from "../persistence/db.js";
-import { Repo } from "../persistence/repo.js";
+import { NoSuchRunError, Repo, type ProfileRow } from "../persistence/repo.js";
 import { loadAllContent, type LoadedContent } from "../content/loader.js";
 import {
   createHauntProfile,
@@ -25,6 +26,7 @@ import {
   onDiskCompleted,
   selectScare,
   type HauntProfile,
+  type ScareDecision,
 } from "../game/haunt.js";
 import { requestFlavor, fallbackLine, testConnection } from "../bedrock/adapter.js";
 
@@ -42,20 +44,69 @@ function findWebShell(): string {
 
 const WEB_SHELL = findWebShell();
 
+/**
+ * True when running from a packaged build: the app root (nearest ancestor with
+ * package.json) holds the bundled `runtime/` next to `dist/` (tools/package.ts).
+ */
+export function isPackagedBuild(startDir = __dirname): boolean {
+  let dir = startDir;
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(join(dir, "package.json"))) {
+      return existsSync(join(dir, "runtime")) && existsSync(join(dir, "dist"));
+    }
+    dir = join(dir, "..");
+  }
+  return false;
+}
+
 export interface BuiltServer {
   app: FastifyInstance;
   sessionToken: string;
   config: AppConfig;
 }
 
-export async function buildServer(): Promise<BuiltServer> {
-  const dataDir = resolveDataDir();
+export interface BuildServerOptions {
+  /** Data directory; defaults to resolveDataDir(). */
+  dataDir?: string;
+  /** Clock for the haunt director and connection-test cooldown. Defaults to Date.now. */
+  now?: () => number;
+  /** Called by POST /api/app/exit after the response is sent. Defaults to close + process.exit(0). */
+  requestExit?: () => void;
+}
+
+const API_PATH = /^\/api(\/|$)/i;
+const HOST_PATTERN = /^(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/;
+const ORIGIN_PATTERN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/;
+
+/** Decoded pathname of a request target, or null if it cannot be decoded. */
+function decodedPathname(url: string): string | null {
+  const q = url.indexOf("?");
+  const raw = q < 0 ? url : url.slice(0, q);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function tokenMatches(given: unknown, expected: Buffer): boolean {
+  if (typeof given !== "string") return false;
+  const buf = Buffer.from(given, "utf8");
+  if (buf.length !== expected.length) return false;
+  return timingSafeEqual(buf, expected);
+}
+
+export async function buildServer(options: BuildServerOptions = {}): Promise<BuiltServer> {
+  const dataDir = options.dataDir ?? resolveDataDir();
   const db = openDatabase(dataDir);
   const repo = new Repo(db);
   const content: LoadedContent = loadAllContent();
   const config = new AppConfig(dataDir);
+  const now = options.now ?? Date.now;
 
   const sessionToken = randomUUID();
+  const sessionTokenBytes = Buffer.from(sessionToken, "utf8");
+  const testTokenRoute = process.env.HAUNTED_LAB_E2E === "1" && !isPackagedBuild();
 
   const app = Fastify({
     logger: process.env.NODE_ENV === "test" ? false : {
@@ -72,29 +123,68 @@ export async function buildServer(): Promise<BuiltServer> {
 
   await app.register(rateLimit, { max: 240, timeWindow: "1 minute" });
 
-  // Host/Origin + session-token guard for /api routes.
-  app.addHook("onRequest", async (req, reply) => {
-    if (!req.url.startsWith("/api/")) return;
-    if (req.url === "/api/health") return; // health is nonsecret
-    if (process.env.HAUNTED_LAB_E2E === "1" && req.url === "/api/test/token") return; // test harness only
+  // Close the database with the app (also flushes the WAL).
+  app.addHook("onClose", async () => {
+    if (db.open) db.close();
+  });
 
-    // Host must be loopback.
-    const host = req.headers.host ?? "";
-    if (!/^127\.0\.0\.1(:\d+)?$/.test(host) && !/^localhost(:\d+)?$/.test(host)) {
-      reply.code(403).send({ error: "bad host" });
-      return;
+  // Log server-side; never send internals to the client. 4xx keep Fastify's shape.
+  app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, req, reply) => {
+    if (err instanceof NoSuchRunError) {
+      return reply.code(404).send({ error: "no such run" });
     }
-    // Origin, when present, must be same loopback origin.
-    const origin = req.headers.origin;
-    if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
-      reply.code(403).send({ error: "bad origin" });
-      return;
+    const status = err.statusCode;
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      return reply.code(status).send({
+        statusCode: status,
+        code: err.code,
+        error: STATUS_CODES[status] ?? "Error",
+        message: err.message,
+      });
     }
+    req.log.error({ err }, "request failed");
+    return reply.code(500).send({ error: "internal error" });
+  });
+
+  /** Port the server listens on, or null under inject (not listening). */
+  const listeningPort = (): number | null => {
+    const addr = app.server.address();
+    return addr && typeof addr === "object" ? addr.port : null;
+  };
+
+  // Host/Origin + session-token guard for /api routes. Decided from the matched
+  // route and the decoded path, never from the raw URL, and denied by default.
+  app.addHook("onRequest", async (req, reply) => {
+    // Absolute-form ("http://host/api/...") and asterisk-form targets are refused.
+    if (!req.url.startsWith("/")) {
+      return reply.code(400).send({ error: "bad request target" });
+    }
+    const route = req.routeOptions.url;
+    const path = decodedPathname(req.url);
+    if (path === null) return reply.code(400).send({ error: "bad request target" });
+    const isApi = (route !== undefined && API_PATH.test(route)) || API_PATH.test(path);
+    if (!isApi) return;
+    if (route === "/api/health") return; // health is nonsecret
+
+    // Host must be loopback and, when listening, name our port.
+    const port = listeningPort();
+    const host = HOST_PATTERN.exec(req.headers.host ?? "");
+    if (!host || (port !== null && Number(host[2] ?? 80) !== port)) {
+      return reply.code(403).send({ error: "bad host" });
+    }
+    // Origin, when present, must be the same loopback origin.
+    const originHeader = req.headers.origin;
+    if (originHeader !== undefined) {
+      const origin = ORIGIN_PATTERN.exec(originHeader);
+      if (!origin || (port !== null && Number(origin[2] ?? 80) !== port)) {
+        return reply.code(403).send({ error: "bad origin" });
+      }
+    }
+    // Test harness only: the token route skips the token check, nothing else.
+    if (testTokenRoute && route === "/api/test/token") return;
     // Session token required.
-    const token = req.headers["x-session-token"];
-    if (token !== sessionToken) {
-      reply.code(401).send({ error: "unauthorized" });
-      return;
+    if (!tokenMatches(req.headers["x-session-token"], sessionTokenBytes)) {
+      return reply.code(401).send({ error: "unauthorized" });
     }
   });
 
@@ -115,17 +205,23 @@ export async function buildServer(): Promise<BuiltServer> {
       witnessed: p.witnessed,
     };
   })();
-  const persistHaunt = () =>
-    repo.saveProfile({
-      hauntLevel: haunt.hauntLevel,
-      recentScares: haunt.recentScareIds,
-      fragments: [...haunt.completedDisks],
-      lastFullScareAt: director.lastFullScareAt,
-      consecutiveFailures: director.consecutiveFailures,
-      witnessed: director.witnessed,
+  const persistHaunt = () => repo.saveProfile(profileRow(haunt, director));
+
+  const requestExit =
+    options.requestExit ??
+    (() => {
+      app.close().finally(() => process.exit(0));
     });
 
-  registerRoutes(app, { repo, content, config, haunt, director, persistHaunt, sessionToken });
+  if (testTokenRoute) {
+    console.warn(
+      "WARNING: HAUNTED_LAB_E2E=1 - the test-only /api/test/token route is ENABLED. Never use this for play.",
+    );
+  }
+
+  registerRoutes(app, {
+    repo, content, config, haunt, director, persistHaunt, sessionToken, now, requestExit, testTokenRoute,
+  });
 
   // No-cache for the local app so the browser always loads fresh assets.
   app.addHook("onSend", async (req, reply, payload) => {
@@ -145,7 +241,7 @@ export async function buildServer(): Promise<BuiltServer> {
 
 const ConfigPostSchema = z.object({
   mode: z.enum(["offline", "live"]).optional(),
-  region: z.string().min(1).optional(),
+  region: z.string().regex(REGION_PATTERN).optional(),
   modelId: z.string().min(1).optional(),
 });
 
@@ -159,8 +255,8 @@ const RunCreateSchema = z.object({
   difficulty: z.enum(["beginner", "standard", "hard"]).optional(),
 });
 
+// Not strict: unknown keys (e.g. a client requestId) are stripped, not rejected.
 const SnapshotSchema = z.object({
-  requestId: z.string().min(1),
   expectedRevision: z.number().int().min(0),
   schemaVersion: z.number().int().positive(),
   logicalTick: z.number().int().min(0),
@@ -168,8 +264,11 @@ const SnapshotSchema = z.object({
   state: z.unknown(),
 });
 
+/** Client event ids, e.g. "<runId>:run_failed" or "<runId>:disk_complete". */
+const EVENT_ID_PATTERN = /^[A-Za-z0-9:._-]{1,120}$/;
+
 const EventSchema = z.object({
-  eventId: z.string().min(1),
+  eventId: z.string().regex(EVENT_ID_PATTERN),
   kind: z.enum(["stage_complete", "run_failed", "disk_complete"]),
   payload: z.record(z.string(), z.unknown()).optional(),
   gameId: z.enum(["number-crunch", "missing-directory", "crypt-runner", "odell-lake"]).optional(),
@@ -180,11 +279,11 @@ const EventSchema = z.object({
 });
 
 const FlavorSchema = z.object({
-  eventId: z.string().min(1),
-  eventKind: z.string().min(1),
+  eventId: z.string().min(1).max(120),
+  eventKind: z.string().min(1).max(64).regex(/^[a-z0-9_-]+$/),
   eventSummary: z.string().max(200),
-  costumeId: z.string().nullable().optional(),
-  difficulty: z.string().optional(),
+  costumeId: z.string().max(32).nullable().optional(),
+  difficulty: z.string().max(32).optional(),
 });
 
 const ResetSchema = z.object({
@@ -198,6 +297,20 @@ export interface Director {
   witnessed: string[];
 }
 
+function profileRow(h: HauntProfile, d: Director): ProfileRow {
+  return {
+    hauntLevel: h.hauntLevel,
+    recentScares: h.recentScareIds,
+    fragments: [...h.completedDisks],
+    lastFullScareAt: d.lastFullScareAt,
+    consecutiveFailures: d.consecutiveFailures,
+    witnessed: d.witnessed,
+  };
+}
+
+/** Minimum gap between player-initiated connection tests. */
+const CONNECTION_TEST_COOLDOWN_MS = 10_000;
+
 interface RouteDeps {
   repo: Repo;
   content: LoadedContent;
@@ -206,16 +319,20 @@ interface RouteDeps {
   director: Director;
   persistHaunt: () => void;
   sessionToken: string;
+  now: () => number;
+  requestExit: () => void;
+  testTokenRoute: boolean;
 }
 
 function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
-  const { repo, content, config, haunt, director, persistHaunt, sessionToken } = deps;
+  const { repo, content, config, haunt, director, persistHaunt, sessionToken, now, requestExit } = deps;
 
   app.get("/api/health", async () => ({ status: "ok", schema: "ready", app: "haunted-computer-lab" }));
 
   // TEST-ONLY: hands the e2e harness the session token so it can drive the UI.
-  // Guarded by an env flag that production launches never set.
-  if (process.env.HAUNTED_LAB_E2E === "1") {
+  // Registered only with HAUNTED_LAB_E2E=1 outside a packaged build. Host and
+  // Origin checks still apply; only the token check is skipped.
+  if (deps.testTokenRoute) {
     app.get("/api/test/token", async () => ({ token: sessionToken }));
   }
 
@@ -243,12 +360,32 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
 
   // One explicit, player-initiated, potentially billable request. Never automatic.
+  // One test in flight at a time, with a cooldown between tests. No retries.
+  let testInFlight = false;
+  let lastTestFinishedAt: number | null = null;
   app.post("/api/bedrock/test", async (_req, reply) => {
     if (config.mode !== "live") {
       return reply.code(400).send({ ok: false, category: "config", message: "Switch to live mode first. Offline mode makes no requests." });
     }
-    const result = await testConnection(config);
-    return result; // categories: ok | auth | model_access | region_model | throttled | model_error | service | network | config
+    if (
+      testInFlight ||
+      (lastTestFinishedAt !== null && now() - lastTestFinishedAt < CONNECTION_TEST_COOLDOWN_MS)
+    ) {
+      return {
+        ok: false,
+        category: "throttled",
+        message: "A connection test just ran. Wait ten seconds and try again.",
+      };
+    }
+    testInFlight = true;
+    try {
+      const result = await testConnection(config);
+      // A config error made no request, so it does not start the cooldown.
+      if (result.category !== "config") lastTestFinishedAt = now();
+      return result; // categories: ok | auth | model_access | region_model | throttled | model_error | service | network | config
+    } finally {
+      testInFlight = false;
+    }
   });
 
   app.get("/api/profile", async () => ({
@@ -298,15 +435,15 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     return { runId: id };
   });
 
-  app.get<{ Params: { gameId: string } }>("/api/runs/latest/:gameId", async (req, reply) => {
+  app.get<{ Params: { gameId: string } }>("/api/runs/latest/:gameId", async (req) => {
     const run = repo.latestActiveRun(req.params.gameId);
-    void reply;
     return run ?? { runId: null };
   });
 
   app.put<{ Params: { id: string } }>("/api/runs/:id/snapshot", async (req, reply) => {
     const parsed = SnapshotSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid snapshot" });
+    // An unknown run throws NoSuchRunError, which the error handler maps to 404.
     const result = repo.saveSnapshot({
       runId: req.params.id,
       expectedRevision: parsed.data.expectedRevision,
@@ -323,67 +460,104 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
     const parsed = EventSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid event" });
     const { eventId, kind, payload, gameId, fragmentId, score, scoreMode } = parsed.data;
+    if (kind === "run_failed" && !gameId) return reply.code(400).send({ error: "invalid event" });
+    const runId = req.params.id;
 
-    const commit = repo.commitEvent({ eventId, runId: req.params.id, kind, payload: payload ?? {} });
-    if (commit.duplicate) {
-      // Idempotent: return the committed result without re-applying side effects.
-      return { duplicate: true, kind: commit.kind, hauntLevel: haunt.hauntLevel };
-    }
+    // Everything below is one transaction: check, event insert (with the
+    // response), run status, score and profile. New haunt/director state is
+    // computed on copies and adopted only after the commit succeeds.
+    const outcome = repo.transaction(() => {
+      const run = repo.getRun(runId);
+      if (!run) return { status: 404, body: { error: "no such run" } } as const;
 
-    // Apply side effects exactly once.
-    if (kind === "run_failed") {
-      onRunFailed(haunt);
-      director.consecutiveFailures += 1;
-      repo.setRunStatus(req.params.id, "failed");
-    } else if (kind === "disk_complete" && fragmentId) {
-      onDiskCompleted(haunt, fragmentId);
-      director.consecutiveFailures = 0;
-      repo.setRunStatus(req.params.id, "complete");
-      if (typeof score === "number" && gameId) {
-        repo.addScore({ runId: req.params.id, gameId, score, mode: scoreMode ?? "realtime" });
+      const existing = repo.getEvent(eventId);
+      if (existing) {
+        if (existing.runId !== runId || existing.kind !== kind) {
+          return { status: 409, body: { error: "event id already used" } } as const;
+        }
+        // Idempotent: return the committed result without re-applying side effects.
+        const committed =
+          existing.result !== null && typeof existing.result === "object"
+            ? (existing.result as Record<string, unknown>)
+            : { kind: existing.kind, hauntLevel: haunt.hauntLevel }; // committed before migration 3
+        return { status: 200, body: { ...committed, duplicate: true } } as const;
       }
-    } else if (kind === "stage_complete" && typeof score === "number" && gameId) {
-      repo.addScore({ runId: req.params.id, gameId, score, mode: scoreMode ?? "realtime" });
-    }
-    persistHaunt();
 
-    // For a failure, select exactly one scare now (committed before presentation).
-    let scare = null;
-    if (kind === "run_failed" && gameId) {
-      const seed = hashString(eventId);
-      const nowMs = Date.now();
-      const since = director.lastFullScareAt === 0 ? 999 : (nowMs - director.lastFullScareAt) / 1000;
-      scare = selectScare(deps.content.scares, haunt, {
-        gameId,
-        secondsSinceLastFullScare: since,
-        repeatedFailures: director.consecutiveFailures >= 2,
-        intensity: parsed.data.intensity ?? "full",
-        eventSeed: seed,
-      });
-      if (scare.mode === "full") director.lastFullScareAt = nowMs;
-      persistHaunt(); // selection may have updated recentScareIds and the cooldown clock
-    }
+      if ((kind === "run_failed" || kind === "disk_complete") && run.status !== "active") {
+        return { status: 409, body: { error: "run not active" } } as const;
+      }
 
-    return {
-      duplicate: false,
-      kind,
-      hauntLevel: haunt.hauntLevel,
-      repeatedFailures: director.consecutiveFailures >= 2,
-      scare,
-    };
+      const nextHaunt: HauntProfile = {
+        hauntLevel: haunt.hauntLevel,
+        recentScareIds: [...haunt.recentScareIds],
+        completedDisks: new Set(haunt.completedDisks),
+      };
+      const nextDirector: Director = { ...director, witnessed: [...director.witnessed] };
+
+      let scare: ScareDecision | null = null;
+      if (kind === "run_failed" && gameId) {
+        onRunFailed(nextHaunt);
+        nextDirector.consecutiveFailures += 1;
+        // Select exactly one scare now, committed before presentation.
+        const nowMs = now();
+        const since =
+          nextDirector.lastFullScareAt === 0 ? 999 : (nowMs - nextDirector.lastFullScareAt) / 1000;
+        scare = selectScare(content.scares, nextHaunt, {
+          gameId,
+          secondsSinceLastFullScare: since,
+          repeatedFailures: nextDirector.consecutiveFailures >= 2,
+          intensity: parsed.data.intensity ?? "full",
+          eventSeed: hashString(eventId),
+        });
+        if (scare.mode === "full") nextDirector.lastFullScareAt = nowMs;
+      } else if (kind === "disk_complete") {
+        if (fragmentId) onDiskCompleted(nextHaunt, fragmentId);
+        nextDirector.consecutiveFailures = 0;
+      }
+
+      const result = {
+        kind,
+        hauntLevel: nextHaunt.hauntLevel,
+        repeatedFailures: nextDirector.consecutiveFailures >= 2,
+        scare,
+      };
+      repo.commitEvent({ eventId, runId, kind, payload: payload ?? {}, result });
+      if (kind === "run_failed") repo.setRunStatus(runId, "failed");
+      if (kind === "disk_complete") repo.setRunStatus(runId, "complete");
+      if ((kind === "disk_complete" || kind === "stage_complete") && typeof score === "number" && gameId) {
+        repo.addScore({ runId, gameId, score, mode: scoreMode ?? "realtime" });
+      }
+      repo.saveProfile(profileRow(nextHaunt, nextDirector));
+      return {
+        status: 200,
+        body: { duplicate: false, ...result },
+        next: { haunt: nextHaunt, director: nextDirector },
+      } as const;
+    });
+
+    const next = "next" in outcome ? outcome.next : undefined;
+    if (next) {
+      // Committed: adopt the new state in place (routes share these objects).
+      haunt.hauntLevel = next.haunt.hauntLevel;
+      haunt.recentScareIds = next.haunt.recentScareIds;
+      haunt.completedDisks = next.haunt.completedDisks;
+      Object.assign(director, next.director);
+    }
+    return reply.code(outcome.status).send(outcome.body);
   });
 
-  app.post("/api/flavor", async (req, reply) => {
+  app.post("/api/flavor", { bodyLimit: 4096 }, async (req, reply) => {
     const parsed = FlavorSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid flavor request" });
 
-    const recentLines = repo.recentFlavor(6);
+    // fallbackLine is total: it never throws for any event kind.
     const fallback = fallbackLine(content.persona, parsed.data.eventKind, parsed.data.eventId);
 
     if (!config.canSpendRequest()) {
       return { ...fallback, source: "fallback" };
     }
     try {
+      const recentLines = repo.recentFlavor(6);
       const out = await requestFlavor(config, content.persona, {
         eventId: parsed.data.eventId,
         eventKind: parsed.data.eventKind,
@@ -430,9 +604,7 @@ function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.post("/api/app/exit", async (_req, reply) => {
     reply.send({ ok: true });
     // Give the response a tick to flush, then shut down gracefully.
-    setTimeout(() => {
-      app.close().finally(() => process.exit(0));
-    }, 100);
+    setTimeout(requestExit, 100);
   });
 }
 

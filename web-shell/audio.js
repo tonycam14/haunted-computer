@@ -15,10 +15,18 @@ export function initAudio() {
   applyVolume();
 }
 
+// Every level is clamped to 0..1 so no stored or typed value can spike the output.
+const level = (v, fallback = 1) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
+};
+const masterLevel = () => (settings.muted ? 0 : level(settings.volume, 0.6) * 0.5);
+const effects = () => level(settings.effects, 1);
+
 export function applyVolume() {
   if (!master) return;
-  master.gain.value = settings.muted ? 0 : Math.min(1, Math.max(0, settings.volume)) * 0.5;
-  if (hum) hum.gain.value = settings.muted ? 0 : settings.music * 0.03;
+  master.gain.value = masterLevel();
+  if (hum) hum.gain.value = settings.muted ? 0 : level(settings.music, 0.5) * 0.03;
 }
 
 function tone(freq, ms, { type = "square", vol = 0.2, slideTo = null, delay = 0 } = {}) {
@@ -29,7 +37,7 @@ function tone(freq, ms, { type = "square", vol = 0.2, slideTo = null, delay = 0 
   o.type = type;
   o.frequency.setValueAtTime(freq, t0);
   if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + ms / 1000);
-  const peak = vol * settings.effects;
+  const peak = vol * effects();
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + 0.01);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
@@ -46,7 +54,7 @@ function noise(ms, { vol = 0.1, delay = 0, lowpass = 1200 } = {}) {
   for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
   const src = ac.createBufferSource(); src.buffer = buf;
   const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = lowpass;
-  const g = ac.createGain(); g.gain.value = vol * settings.effects;
+  const g = ac.createGain(); g.gain.value = vol * effects();
   src.connect(f); f.connect(g); g.connect(master);
   src.start(t0);
 }
@@ -54,7 +62,7 @@ function noise(ms, { vol = 0.1, delay = 0, lowpass = 1200 } = {}) {
 export function startRoomHum() {
   if (!ac || hum) return;
   const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = 55;
-  hum = ac.createGain(); hum.gain.value = settings.muted ? 0 : settings.music * 0.03;
+  hum = ac.createGain(); hum.gain.value = settings.muted ? 0 : level(settings.music, 0.5) * 0.03;
   o.connect(hum); hum.connect(master); o.start();
 }
 
@@ -96,17 +104,22 @@ export const sfx = {
   lurkerRecede() { tone(60, 700, { type: "sine", vol: 0.08, slideTo: 110 }); },
 };
 
-// Ducks all sound to near-silence for `ms`, then restores (the "water goes
-// silent" beat before the mouth). Returns a promise.
+// Ducks all sound to near-silence for `ms`, then ramps back over 150 ms (no
+// click) to the current volume setting (the "water goes silent" beat before the
+// mouth). Returns a promise.
 export function duckSilence(ms = 700) {
   if (!ac || !master) return Promise.resolve();
   const now = ac.currentTime;
-  const target = master.gain.value;
   master.gain.cancelScheduledValues(now);
-  master.gain.setValueAtTime(target, now);
+  master.gain.setValueAtTime(master.gain.value, now);
   master.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
   return new Promise((r) => setTimeout(() => {
-    if (master) master.gain.setValueAtTime(settings.muted ? 0 : target, ac.currentTime);
+    if (master) {
+      const t = ac.currentTime;
+      master.gain.cancelScheduledValues(t);
+      master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), t);
+      master.gain.linearRampToValueAtTime(masterLevel(), t + 0.15);
+    }
     r();
   }, ms));
 }

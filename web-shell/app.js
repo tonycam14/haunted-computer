@@ -4,10 +4,10 @@
 // ============================================================================
 import {
   session, bootstrapToken, api, settings, saveSettings, applyVisualSettings, sleep,
-  loadResumable,
+  loadResumable, isSessionEnded,
 } from "/core.js";
 import {
-  print, printBlock, typeLine, clearScreen, readLine, showPrompt, screenEl, input,
+  print, printBlock, typeLine, clearScreen, readLine, showPrompt, showCanvas, screenEl, input,
 } from "/term.js";
 import { initAudio, sfx, applyVolume, previewSound, startRoomHum } from "/audio.js";
 import { COSTUMES } from "/crunch-engine.js";
@@ -37,13 +37,18 @@ async function bootSequence() {
   showPrompt(false);
   await coldOpen(profile.hauntLevel >= 1);
   // Corrupting boot: one extra whisper line per haunt level, from the persona.
-  const whispers = CONTENT.persona?.boot_whispers ?? CONTENT.persona?.bootWhispers;
+  const whispers = CONTENT.persona?.boot_whispers;
   if (whispers && profile.hauntLevel > 0) {
     const line = whispers[Math.min(whispers.length - 1, profile.hauntLevel)];
     if (line) { sfx.corrupt(); await typeLine(line, "line-danger", 22); await cinematicHold(500); }
   }
   print("");
 }
+
+// Why the backend is unusable, if it is. Printed after the cold open (which
+// clears the screen) and reused by the "content unavailable" lines.
+let bootNotice = null;
+const unavailable = () => (session.ended ? "this session has ended" : "backend offline");
 
 async function loadAll() {
   try {
@@ -54,8 +59,12 @@ async function loadAll() {
     CONTENT.directory = await api("/api/content/missing-directory");
     CONTENT.odell = await api("/api/content/odell-lake");
     CONTENT.persona = await api("/api/content/persona");
-  } catch {
-    print("(backend offline - saves and some disks are limited)", "line-dim");
+  } catch (e) {
+    // The token is never stored, so a reloaded page (or a restarted server)
+    // gets 401s. That is a finished session, not an offline backend.
+    bootNotice = isSessionEnded(e)
+      ? ["This session has ended. Restart HOLLOW II from its launcher window (Ctrl+C, then start it again).", "line-amber"]
+      : ["(backend offline - saves and some disks are limited)", "line-dim"];
   }
 }
 
@@ -156,36 +165,35 @@ async function runDisk(n, resume = false) {
     const existing = await loadResumable(GAME_IDS[n]);
     if (existing) print("A saved run exists on this disk. RESUME " + n + " continues it; starting fresh replaces it.", "line-dim");
   }
-  if (n === 2 && !CONTENT.directory) { print("Disk 2 content unavailable (backend offline).", "line-danger"); return; }
-  if (n === 3 && !CONTENT.crypt) { print("Disk 3 content unavailable (backend offline).", "line-danger"); return; }
-  if (n === 4 && !CONTENT.odell) { print("Disk 4 content unavailable (backend offline).", "line-danger"); return; }
+  if (n === 2 && !CONTENT.directory) { print(`Disk 2 content unavailable (${unavailable()}).`, "line-danger"); return; }
+  if (n === 3 && !CONTENT.crypt) { print(`Disk 3 content unavailable (${unavailable()}).`, "line-danger"); return; }
+  if (n === 4 && !CONTENT.odell) { print(`Disk 4 content unavailable (${unavailable()}).`, "line-danger"); return; }
 
   if (!resume) {
     print(`Loading disk ${n}: ${DISK_NAMES[n]} as ${settings.costume.toUpperCase()}...`, "line-dim");
     sfx.drive(); await sleep(450);
   }
   const resumeArg = saved ? { runId: saved.runId, revision: saved.revision, state: saved.state } : null;
+  const prevHaunt = profile.hauntLevel;          // before the run, so a rise can be heard
   let result;
   if (n === 1) result = await playNumberCrunch(resumeArg);
   else if (n === 2) result = await playMissingDirectory(CONTENT.directory, resumeArg);
   else if (n === 3) result = await playCryptRunner(CONTENT.crypt, resumeArg);
   else result = await playOdellLake(CONTENT.odell, resumeArg);
 
-  await refreshProfile();
-  await aftermath(n, result);
+  await aftermath(n, result, prevHaunt);
 }
 
 async function runStep(n) {
   if (n !== 1 && n !== 3) { print("Step mode is for disk 1 or 3. Disk 2 is already fully typed.", "line-dim"); return; }
-  if (n === 3 && !CONTENT.crypt) { print("Disk 3 content unavailable (backend offline).", "line-danger"); return; }
+  if (n === 3 && !CONTENT.crypt) { print(`Disk 3 content unavailable (${unavailable()}).`, "line-danger"); return; }
   lastDisk = n; lastWasStep = true;
+  const prevHaunt = profile.hauntLevel;
   const result = await playStepMode(n, CONTENT.crypt);
-  await refreshProfile();
-  await aftermath(n, result);
+  await aftermath(n, result, prevHaunt);
 }
 
-async function aftermath(n, r) {
-  const prevHaunt = profile.hauntLevel;
+async function aftermath(n, r, prevHaunt = profile.hauntLevel) {
   await refreshProfile();
   applyHaunt(profile.hauntLevel);                // the lab visibly decays/heals
   if (profile.hauntLevel > prevHaunt && profile.hauntLevel >= 1) sfx.corrupt();
@@ -204,6 +212,11 @@ async function aftermath(n, r) {
       : memoryTaunt(GAME_IDS[n], !!r.repeated);
     caretaker(line);
     print("RETRY to try again  ·  DISKS to change disk  ·  QUIT to leave", "line-dim");
+  } else if (r.skipped) {
+    // The disk hit an internal error: treated like a quit, never a scare.
+    print(`The disk skipped. Progress saved.  RESUME ${n} to continue.`, "line-dim");
+  } else if (r.ended) {
+    print(`That saved run had already ended. PLAY ${n} starts a fresh one.`, "line-dim");
   } else if (r.step) {
     print("You leave step mode. Step-mode runs start fresh each time.", "line-dim");
   } else {
@@ -234,9 +247,9 @@ async function ending(kind) {
   if (kind === "release") {
     await typeLine("        -- the end --", "line-amber", 40);
     print("");
-    print("Thank you for playing. Reload to visit the empty lab, or QUIT to close.", "line-dim");
+    print("Thank you for playing. The lab is quiet now. Stay a while, or type QUIT to close.", "line-dim");
   } else {
-    print("Your progress is kept. Reload this page to continue later.", "line-dim");
+    print("Your progress is kept. Start HOLLOW II again from its launcher to return.", "line-dim");
     await readLine("Press ENTER to power down >");
     await tubeCollapse();
     input.keyHandler = () => {};
@@ -360,7 +373,7 @@ async function handle(raw) {
     case "SETUP": await setupFlow(); break;
     case "RESET": await resetFlow(); break;
     case "CLEAR": clearScreen(); break;
-    case "DEMO": await runDemo(); break;
+    case "DEMO": await runDemo(profile.hauntLevel); break;
     case "RELEASE":
       await refreshProfile();
       if (coreFragments() >= 3) await ending("release");
@@ -388,7 +401,20 @@ async function shellLoop() {
   };
   for (;;) {
     const raw = await readLine("HOLLOW:\\>", { complete });
-    if (!(await handle(raw))) return;
+    if (!(await safeHandle(raw))) return;
+  }
+}
+
+// A broken command must never take the prompt with it.
+async function safeHandle(raw) {
+  try {
+    return await handle(raw);
+  } catch (e) {
+    console.warn("HOLLOW II command failed:", e);
+    input.keyHandler = null; input.onEscape = null;
+    showCanvas(false);
+    print("The machine hiccups. That command did not finish.", "line-dim");
+    return true;
   }
 }
 
@@ -400,6 +426,7 @@ async function main() {
   applyHaunt(profile.hauntLevel);                 // a returning player's lab already shows its decay
   const firstTime = !settings.onboarded;
   await bootSequence();
+  if (bootNotice) print(...bootNotice);
   if (firstTime) await onboarding();
   statusBar();
   await ambientBeat();
@@ -408,10 +435,10 @@ async function main() {
   if (firstTime) {
     // New players get walked in, not handed a command list.
     const ans = await guidedIntro(readLine);
-    if (ans === "PLAY 1" || ans === "1" || ans === "PLAY") { await handle("PLAY 1"); }
-    else if (ans === "DEMO") { await handle("DEMO"); }
+    if (ans === "PLAY 1" || ans === "1" || ans === "PLAY") { await safeHandle("PLAY 1"); }
+    else if (ans === "DEMO") { await safeHandle("DEMO"); }
     else if (ans === "HELP" || ans === "") { printBlock(HELP, "line-dim"); }
-    else { await handle(ans); }
+    else if (!(await safeHandle(ans))) return;
   } else {
     print("Type HELP for commands, DISKS to load one, or DEMO for a quick tour.", "line-dim");
   }

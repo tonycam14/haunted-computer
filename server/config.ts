@@ -4,10 +4,18 @@
  * Spec section 9 / acceptance A10:
  *  - Default credential storage is PROCESS MEMORY. Never persisted to settings
  *    JSON, SQLite, logs, or client exports.
- *  - Environment-provided config takes precedence over saved config.
+ *  - Config is read from the environment at startup and may be changed at
+ *    runtime through the API. Nothing here is saved to disk.
  *  - The API never echoes credential values; only whether one is available.
  */
 export type Mode = "offline" | "live";
+
+/** AWS region names such as us-east-1 or ap-southeast-2. Anything else is rejected. */
+export const REGION_PATTERN = /^[a-z]{2}(-[a-z]+)+-\d$/;
+
+export function isValidRegion(region: string): boolean {
+  return REGION_PATTERN.test(region);
+}
 
 export interface PublicConfig {
   mode: Mode;
@@ -40,7 +48,16 @@ export class AppConfig {
     this.dataDir = dataDir;
     // Environment precedence.
     this.mode = (process.env.HAUNTED_LAB_MODE as Mode) === "live" ? "live" : "offline";
-    this.region = process.env.AWS_REGION ?? null;
+    this.region = null;
+    const envRegion = process.env.AWS_REGION;
+    if (envRegion !== undefined && envRegion.length > 0) {
+      if (isValidRegion(envRegion)) {
+        this.region = envRegion;
+      } else {
+        // The value is not printed: env values are treated as sensitive.
+        console.warn("AWS_REGION is not a valid AWS region name (for example us-east-1); ignoring it.");
+      }
+    }
     this.modelId = process.env.BEDROCK_MODEL_ID ?? null;
     this.modelRequestBudget = 20;
 

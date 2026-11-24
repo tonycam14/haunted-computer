@@ -1,5 +1,5 @@
 {
-  "contentVersion": 2,
+  "contentVersion": 3,
   "name": "The Caretaker",
   "personality": "A presence trapped in an unfinished boot sequence of the HOLLOW II. It is lonely, patient, and theatrically untrustworthy. It acknowledges exactly what the player just did and remembers across runs. It never lies about the math or the puzzles. It speaks in short lines, never more than one sentence.",
   "tones": ["whisper", "teasing", "solemn"],
@@ -25,6 +25,10 @@
     "failure_crypt-runner": [
       { "line": "The bones move faster when you are afraid.", "tone": "teasing" },
       { "line": "Five candles. You never carried enough light.", "tone": "whisper" }
+    ],
+    "failure_odell-lake": [
+      { "line": "The lake was cold. I would have kept you company down there.", "tone": "whisper" },
+      { "line": "Something below was lonely too. It held on.", "tone": "solemn" }
     ],
     "failure_repeat": [
       { "line": "Twice now. I am starting to enjoy this.", "tone": "teasing" },

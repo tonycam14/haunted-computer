@@ -6,7 +6,8 @@ import { loadAllContent } from "../server/content/loader.js";
 const content = loadAllContent().odellLake;
 const fresh = (seed = 7, speciesId?: string) => O.createOdellRun(content, { seed, speciesId });
 
-// Known best options from the authentic MECC scoring table, used as an oracle.
+// Best options per the published table for MECC's Odell Lake (1986), which the
+// scoring follows; used as an oracle for bestAction.
 const KNOWN_BEST: Record<string, Record<string, string>> = {
   blueback_salmon: { animal_plankton: "eat", chub: "ignore", dolly_varden: "deep", mackinaw_trout: "shallow", osprey: "deep", otter: "deep" },
   chub: { insects_larvae: "eat", mass_of_algae: "eat", mackinaw_trout: "shallow", otter: "deep" },
@@ -16,7 +17,7 @@ const KNOWN_BEST: Record<string, Record<string, string>> = {
   whitefish: { bottom_organisms: "eat", chub: "chase", mackinaw_trout: "shallow", rainbow_trout: "chase", osprey: "ignore" },
 };
 
-describe("Something Below - authentic content", () => {
+describe("Something Below - content follows the published Odell Lake table", () => {
   it("has six player species and the five canonical actions", () => {
     expect(content.species.length).toBe(6);
     expect(content.actions).toEqual(["eat", "chase", "ignore", "shallow", "deep"]);
@@ -33,7 +34,7 @@ describe("Something Below - authentic content", () => {
     }
   });
 
-  it("matrix matches the known MECC best options (bestAction oracle)", () => {
+  it("matrix gives the published best option its top score (bestAction oracle)", () => {
     // A few matchups tie for best (the source lists "Ignore and/or Deep Escape");
     // any best-scoring action is correct, so verify the CHOSEN action scores max.
     for (const [sp, matchups] of Object.entries(KNOWN_BEST)) {
@@ -100,6 +101,68 @@ describe("decision outcomes (unprecedented disabled for determinism)", () => {
     O.choose(s, "deep");
     expect(s.status).toBe("playing");
     expect(s.score).toBe(20);
+  });
+
+  it("a 0..9 outcome uses the neutral line and leaves the lurker alone", () => {
+    for (const [cr, points] of [["bottom_organisms", 3], ["mass_of_algae", 0]] as const) {
+      const s = run(1, "blueback_salmon");
+      expect(content.matrix.blueback_salmon[cr].eat).toBe(points);
+      s.current = { id: cr, ...content.creatures[cr] };
+      s.lurker = 2;
+      const ev = O.choose(s, "eat");
+      expect(s.message).toBe(content.outcomeText.eat_neutral);
+      expect(ev[0]).toEqual({ type: "neutral", action: "eat", points });
+      expect(s.lurker).toBe(2);
+      expect(s.score).toBe(points);
+    }
+  });
+
+  it("every plain outcome picks the line for its grade: >= 10 good, 0..9 neutral, < 0 bad", () => {
+    const t = content.outcomeText as Record<string, string>;
+    const ends = new Set([t.end_eat, t.end_generic, t.hooked, t.taken]);
+    for (const sp of content.species) {
+      for (const cr of Object.keys(content.matrix[sp.id])) {
+        for (const a of content.actions) {
+          const s = run(1, sp.id);
+          s.current = { id: cr, ...content.creatures[cr] };
+          O.choose(s, a);
+          const cell = content.matrix[sp.id][cr][a];
+          if (cell === "end") expect(ends.has(s.message), `${sp.id}/${cr}/${a}`).toBe(true);
+          else {
+            const grade = cell >= 10 ? "good" : cell >= 0 ? "neutral" : "bad";
+            expect(s.message, `${sp.id}/${cr}/${a}`).toBe(t[`${a}_${grade}`]);
+          }
+        }
+      }
+    }
+  });
+
+  it("a reprieved doom is a neutral outcome for every action", () => {
+    const always = { ...content, unprecedentedChance: 1 };
+    const t = content.outcomeText as Record<string, string>;
+    for (const a of content.actions) {
+      // Any matchup where this action is normally fatal.
+      const hit = content.species.flatMap((sp) =>
+        Object.keys(content.matrix[sp.id]).map((cr) => [sp.id, cr] as const),
+      ).find(([sp, cr]) => content.matrix[sp][cr][a] === "end");
+      expect(hit, `a fatal ${a}`).toBeDefined();
+      const [sp, cr] = hit!;
+      const s = O.createOdellRun(always, { seed: 2, speciesId: sp });
+      s.current = { id: cr, ...content.creatures[cr] };
+      O.choose(s, a);
+      expect(s.lastOutcome.reprieve).toBe(true);
+      expect(s.message).toBe(`${t.unprecedented} ${t[`${a}_neutral`]}`);
+    }
+  });
+
+  it("every outcome line is at most 90 characters", () => {
+    for (const [key, line] of Object.entries(content.outcomeText)) {
+      expect(line.length, key).toBeGreaterThan(0);
+      expect(line.length, key).toBeLessThanOrEqual(90);
+    }
+    for (const a of content.actions) {
+      for (const g of ["good", "neutral", "bad"]) expect(Object.keys(content.outcomeText)).toContain(`${a}_${g}`);
+    }
   });
 
   it("invalid input does not advance the encounter or score", () => {
@@ -171,7 +234,7 @@ describe("determinism and persistence", () => {
   });
 });
 
-describe("authentic rules: timer, species rotation, reprieve", () => {
+describe("published rules: timer, species rotation, reprieve", () => {
   const noLuck = { ...content, unprecedentedChance: 0 };
 
   it("running out of time counts as IGNORE", () => {

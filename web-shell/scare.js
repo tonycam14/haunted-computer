@@ -12,9 +12,28 @@ import { behindMonitorSetpiece } from "/experience.js";
 const scareEl = document.getElementById("scare");
 let skipFlag = false;
 let active = false;
+let startedAt = 0;
+
+// A key held through the moment of death must not swallow the scare: skips are
+// accepted only from a fresh (non-repeat) press, at least SKIP_GRACE_MS in.
+const SKIP_GRACE_MS = 400;
+const SKIP_KEYS = ["Escape", "Enter", " "];
 
 export const isScareActive = () => active;
-export function skipScare() { skipFlag = true; }
+export function skipScare() {
+  if (!active || performance.now() - startedAt < SKIP_GRACE_MS) return false;
+  skipFlag = true;
+  return true;
+}
+
+// Key routing for an active scare (shared by term.js and the DEMO's capture
+// handler). Escape, Enter and Space skip to the same aftermath; every other key
+// is ignored while the scare plays.
+export function handleScareKey(e) {
+  if (!SKIP_KEYS.includes(e.key)) return;
+  e.preventDefault();
+  if (!e.repeat) skipScare();
+}
 
 // Plays a specific scare by id (used by the DEMO walkthrough). Full mode.
 export function playScareById(scareId, durationMs = 2500) {
@@ -131,7 +150,7 @@ export async function playScare(scare) {
   const still = scare.mode === "quiet" || settings.intensity === "off" || settings.reducedMotion;
   const mild = settings.intensity === "mild";
   const total = Math.min(3000, scare.durationMs || 2000);
-  skipFlag = false; active = true;
+  skipFlag = false; active = true; startedAt = performance.now();
   scareEl.classList.remove("hidden");
   scareEl.setAttribute("aria-hidden", "false");
   scareEl.style.background = "#000";
@@ -142,13 +161,13 @@ export async function playScare(scare) {
     else if (id === "monitor_lunge") await lunge(total, mild);
     else if (id === "terminal_face") await face(total, mild);
     else if (id === "ladder_eyes") await ladderEyes(total);
-    else if (id === "behind_monitor") await behindMonitor(total);
+    else if (id === "behind_monitor") await behindMonitor(total, mild);
     else if (id === "wrong_reflection") await reflection(total);
     else if (id === "deep_mouth") await deepMouth(total, mild);
     else await diskKnock(total);
   } finally {
     // Defensive cleanup in case a skip interrupts the set-piece mid-transition.
-    document.getElementById("bezel")?.classList.remove("pulled", "shake");
+    document.getElementById("bezel")?.classList.remove("pulled", "pulled-flat", "shake");
     document.getElementById("room-figure")?.classList.remove("near");
     scareEl.classList.add("hidden");
     scareEl.setAttribute("aria-hidden", "true");
@@ -213,11 +232,11 @@ async function ladderEyes(total) {
   await wait(300);
 }
 
-async function behindMonitor(total) {
+async function behindMonitor(total, mild) {
   // The cinematic set-piece lives in experience.js so it can own the room, the
   // camera pull-back and the figure. It uses the same skippable wait() we use here.
   scareEl.innerHTML = "";
-  await behindMonitorSetpiece(scareEl, wait, total);
+  await behindMonitorSetpiece(scareEl, wait, total, { mild });
 }
 
 async function reflection(total) {

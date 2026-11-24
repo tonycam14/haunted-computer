@@ -371,7 +371,15 @@ function drawBottom(g, cx, cy, t) {
 // ============================================================================
 // The view: actors, an animation queue, and the full-screen draw.
 // ============================================================================
-export function createOdellView(content) {
+// opts: { reducedMotion, intensity: "off" | "mild" | "full" } from the player's
+// settings. They only change presentation: no red flash under reduced motion or
+// Off, a fainter flash and no teeth under Mild, no surge at all under Off (the
+// fish fades instead), and a cut instead of a rise under reduced motion.
+export function createOdellView(content, opts = {}) {
+  const reducedMotion = !!opts.reducedMotion;
+  const intensity = opts.intensity === "off" || opts.intensity === "mild" ? opts.intensity : "full";
+  const FLASH_ALPHA = reducedMotion || intensity === "off" ? 0 : intensity === "mild" ? 0.2 : 0.45;
+  const TEETH = intensity === "full";
   const v = {
     t: 0, queue: [], flash: 0, surge: 0, lurkerShown: 0, lurkerMax: content.lurkerMax,
     player: null, creature: null, hookOn: false, bubbles: [], nextMouthBubble: 1.5,
@@ -408,7 +416,7 @@ export function createOdellView(content) {
   function kill(sound) {
     return call(() => {
       const p = v.player;
-      p.visible = false; v.flash = 1; v.hookOn = false;
+      p.visible = false; v.flash = FLASH_ALPHA > 0 ? 1 : 0; v.hookOn = false;
       burst(p.x + p.len * 0.2, p.y, 10);
       sound("hit");
     });
@@ -482,6 +490,10 @@ export function createOdellView(content) {
         wait(0.35), ...leave(c, 0.8), wait(0.8)];
     },
     taken_below(sound) {
+      // Off: nothing rises; the fish simply fades into the dark.
+      if (intensity === "off") return [fade(v.player, 0, 1.0), kill(sound), wait(0.9)];
+      // Reduced motion: the shape is simply there (a cut), with no travel.
+      if (reducedMotion) return [wait(0.3), call(() => { v.surge = 1; }), kill(sound), wait(1.2)];
       return [value(v, "surge", 1, 0.6, ease.in), kill(sound), value(v, "surge", 0.55, 0.9, ease.out), wait(0.6)];
     },
   };
@@ -507,7 +519,7 @@ export function createOdellView(content) {
     enter(creature, speciesId, first = false) {
       if (!v.player) v.player = actor(speciesId);
       const p = v.player;
-      if (first) { morph(p, speciesId); Object.assign(p, { dir: 1, x: -p.len, y: REST.y, visible: true }); }
+      if (first) { morph(p, speciesId); Object.assign(p, { dir: 1, x: -p.len, y: REST.y, visible: true, alpha: 1 }); }
       else if (p.id !== speciesId) {
         v.queue.push(call(() => { p.dir = -1; }),
           tween([[p, { x: -p.len, y: REST.y }]], 0.8, ease.in, { swim: 1 }),
@@ -605,7 +617,9 @@ export function createOdellView(content) {
       }
       if (p && p.visible) {
         const bob = Math.sin(v.t * 1.3 + p.seed) * (1 - p.swim);
+        g.globalAlpha = p.alpha ?? 1;
         drawFish(g, FISH[p.id], p.x, p.y + bob, p.dir, p.phase, p.swim);
+        g.globalAlpha = 1;
         if (v.hookOn) {                                   // an angler's line hauling the fish up
           const hx = Math.round(p.x + p.len / 2 - 1);
           g.fillStyle = "#c8ffd9"; g.fillRect(hx, 0, 1, Math.max(0, Math.round(p.y) - 1));
@@ -614,7 +628,7 @@ export function createOdellView(content) {
       if (surging) drawLurker(g, f);
       g.fillStyle = "rgba(200,255,217,0.7)";
       for (const b of v.bubbles) g.fillRect(Math.round(b.x + Math.sin(b.y * 0.3)), Math.round(b.y), 1, 1);
-      if (v.flash > 0) { g.fillStyle = `rgba(150,10,10,${0.45 * v.flash})`; g.fillRect(0, 0, LW, LH); }
+      if (v.flash > 0 && FLASH_ALPHA > 0) { g.fillStyle = `rgba(150,10,10,${FLASH_ALPHA * v.flash})`; g.fillRect(0, 0, LW, LH); }
 
       // Compose the full screen.
       ctx.save();
@@ -647,7 +661,7 @@ export function createOdellView(content) {
       g.fillStyle = r < 0.08 ? "#0a2e18" : "#020b06";
       g.fillRect(Math.round(cx - hw), y, Math.round(hw * 2), 1);
     }
-    if (s > 0.3) {                                            // when it rises, the rim is a row of teeth
+    if (s > 0.3 && TEETH) {                                   // when it rises, the rim is a row of teeth (Full only)
       g.fillStyle = "#c8ffd9";
       for (let x = Math.ceil(cx - w * 0.3); x < cx + w * 0.3; x += 5) {
         const d = Math.abs(x - cx) / (w / 2);
@@ -678,6 +692,8 @@ const MENU = [
   { label: "Eat", x: 72, y: 338 }, { label: "Chase away", x: 296, y: 338 }, { label: "Ignore", x: 541, y: 338 },
   { label: "Shallow escape", x: 191, y: 363 }, { label: "Deep escape", x: 480, y: 363 },
 ];
+// Menu labels in OD.ACTIONS order, for the screen-reader status mirror.
+export const MENU_LABELS = MENU.map((m) => m.label);
 
 function txt(ctx, s, x, y, color, align = "left", px = 18) {
   ctx.font = FONT(px); ctx.textAlign = align; ctx.textBaseline = "middle";

@@ -2,6 +2,18 @@
 // Sprites are tiny pixel grids drawn with fillRect at an integer scale, giving
 // crisp nearest-neighbor pixel art without external assets. Palette keys map to
 // phosphor-friendly colors so everything reads on a green CRT.
+import { settings } from "/core.js";
+
+// ---- canvas text settings: READABLE drops the glow, CONTRAST swaps inks ----
+// Mirrors the body.readable / body.high-contrast rules in styles.css.
+const HIGH_CONTRAST_INK = {
+  "#4dff7a": "#ffffff", "#6dffa0": "#ffffff", "#7dffa0": "#ffffff",
+  "#58b87a": "#d6d6d6", "#1f7a3a": "#d6d6d6",
+  "#ffb000": "#ffe14d", "#ff4136": "#ff8a80",
+};
+export const canvasInk = (color) => (settings.highContrast ? HIGH_CONTRAST_INK[color] ?? color : color);
+export const canvasGlow = (blur) => (settings.readable || settings.highContrast ? 0 : blur);
+export const canvasBackground = () => (settings.highContrast ? "#000000" : "#04120a");
 
 export const PALETTE = {
   ".": null,            // transparent
@@ -192,13 +204,14 @@ export function drawSprite(ctx, sprite, x, y, scale) {
 
 // Draws a number/expression tile as glowing text centered in a cell.
 export function drawTextTile(ctx, text, cx, cy, size, color, valid) {
+  const ink = canvasInk(color);
   ctx.save();
   ctx.font = `bold ${size}px "Courier New", monospace`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.shadowColor = color;
-  ctx.shadowBlur = valid ? 8 : 3;
-  ctx.fillStyle = color;
+  ctx.shadowColor = ink;
+  ctx.shadowBlur = canvasGlow(valid ? 8 : 3);
+  ctx.fillStyle = ink;
   ctx.fillText(text, cx, cy);
   ctx.restore();
 }

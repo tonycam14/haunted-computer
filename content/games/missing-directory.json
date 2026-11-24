@@ -1,6 +1,6 @@
 {
   "gameId": "missing-directory",
-  "contentVersion": 1,
+  "contentVersion": 2,
   "title": "The Missing Directory",
   "fragmentId": "frag-missing-directory",
   "integrity": 3,
@@ -107,7 +107,12 @@
       "item": "LAMP",
       "target": "INDEX",
       "reveals": "The lamp light falls across the index. Three symbols surface: 3 1 4.",
-      "grantsCode": "314"
+      "grantsCode": "314",
+      "hints": [
+        "Look in /LAB. Something there remembers.",
+        "Read NOTE.TXT, then take the LAMP.",
+        "Use the LAMP on the INDEX in /ARCHIVE to reveal the code."
+      ]
     },
     {
       "step": 2,
@@ -115,7 +120,12 @@
       "code": "314",
       "target": "RECORD",
       "reveals": "The record unlocks. A MISSING SECTOR spills out.",
-      "grantsItem": "SECTOR"
+      "grantsItem": "SECTOR",
+      "hints": [
+        "The index gave you symbols. Something in /BOOT is still locked.",
+        "The RECORD in /BOOT wants a code. INVENTORY shows the one you found.",
+        "In /BOOT, type: USE 314 ON RECORD"
+      ]
     },
     {
       "step": 3,
@@ -123,7 +133,12 @@
       "item": "SECTOR",
       "target": "BOOT",
       "reveals": "The sector seats into the boot core. The disk is whole again.",
-      "completesDisk": true
+      "completesDisk": true,
+      "hints": [
+        "The record gave up a piece of itself. The root is missing one.",
+        "The BOOT object in / has a hole the size of your SECTOR.",
+        "In /, type: USE SECTOR ON BOOT"
+      ]
     }
   ],
   "hazards": {
@@ -140,11 +155,6 @@
       "integrityCost": 1
     }
   },
-  "hints": [
-    "Look in /LAB. Something there remembers.",
-    "Read NOTE.TXT, then take the LAMP.",
-    "Use the LAMP on the INDEX in /ARCHIVE to reveal the code."
-  ],
   "allowedCommands": [
     "HELP",
     "LOOK",

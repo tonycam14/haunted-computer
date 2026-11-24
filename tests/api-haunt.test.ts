@@ -1,20 +1,29 @@
-import { describe, it, expect, beforeAll } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { describe, it, expect, afterAll } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BuiltServer } from "../server/api/server.js";
+import { buildServer, type BuiltServer } from "../server/api/server.js";
 
-let dir: string;
-beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "haunted-dir-"));
-  process.env.HAUNTED_LAB_DATA_DIR = dir;
-  process.env.HAUNTED_LAB_MODE = "offline";
-  process.env.NODE_ENV = "test";
+// Every test owns its data dir and clock; none depends on another's state.
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-async function boot(): Promise<BuiltServer> {
-  const { buildServer } = await import("../server/api/server.js");
-  const b = await buildServer();
+function freshDir(): string {
+  const d = mkdtempSync(join(tmpdir(), "haunted-dir-"));
+  dirs.push(d);
+  return d;
+}
+
+/** A manual clock for the haunt director (cooldown window). */
+function manualClock(start = 1_700_000_000_000) {
+  let t = start;
+  return { now: () => t, advance: (ms: number) => { t += ms; } };
+}
+
+async function boot(dataDir: string, now: () => number = Date.now): Promise<BuiltServer> {
+  const b = await buildServer({ dataDir, now });
   await b.app.ready();
   return b;
 }
@@ -35,9 +44,11 @@ async function fail(b: BuiltServer, eventId: string, extra: Record<string, unkno
 
 describe("haunt director over the API (A06/A07)", () => {
   it("first failure is a full scare; an immediate retry failure is a quiet cooldown substitute", async () => {
-    const b = await boot();
+    const clock = manualClock();
+    const b = await boot(freshDir(), clock.now);
     const first = await fail(b, "cd-1");
     expect(first.scare.mode).toBe("full");
+    clock.advance(5_000);
     const second = await fail(b, "cd-2");
     expect(second.scare.mode).toBe("quiet");
     expect(second.scare.scareId).toBe("disk_knock");
@@ -46,39 +57,49 @@ describe("haunt director over the API (A06/A07)", () => {
   });
 
   it("cooldown and haunt level survive an application restart", async () => {
-    const b = await boot(); // new process-like instance, same data dir
-    const third = await fail(b, "cd-3");
-    expect(third.scare.mode).toBe("quiet"); // still inside the 30 s window after restart
-    expect(third.hauntLevel).toBe(3);
+    const dir = freshDir();
+    const clock = manualClock();
+    const b = await boot(dir, clock.now);
+    expect((await fail(b, "rs-1")).scare.mode).toBe("full");
     await b.app.close();
+
+    clock.advance(10_000);
+    const b2 = await boot(dir, clock.now); // new process-like instance, same data dir
+    const second = await fail(b2, "rs-2");
+    expect(second.scare.mode).toBe("quiet"); // still inside the 30 s window after restart
+    expect(second.hauntLevel).toBe(2);
+    await b2.app.close();
+
+    clock.advance(31_000);
+    const b3 = await boot(dir, clock.now);
+    const third = await fail(b3, "rs-3");
+    expect(third.scare.mode).toBe("full"); // window over
+    expect(third.hauntLevel).toBe(3);
+    await b3.app.close();
   });
 
   it("Off intensity always yields a quiet, non-startling presentation", async () => {
-    const d2 = mkdtempSync(join(tmpdir(), "haunted-dir2-"));
-    process.env.HAUNTED_LAB_DATA_DIR = d2;
-    const b = await boot();
+    const b = await boot(freshDir());
     const r = await fail(b, "off-1", { intensity: "off" });
     expect(r.scare.mode).toBe("quiet");
     await b.app.close();
   });
 
   it("a failure commits exactly once even if the client retries the same event", async () => {
-    const d3 = mkdtempSync(join(tmpdir(), "haunted-dir3-"));
-    process.env.HAUNTED_LAB_DATA_DIR = d3;
-    const b = await boot();
+    const b = await boot(freshDir());
     const run = await newRun(b);
     const send = () => b.app.inject({ method: "POST", url: `/api/runs/${run}/events`, headers: hdr(b), payload: { eventId: "once", kind: "run_failed", gameId: "number-crunch" } });
     const a = (await send()).json(), c = (await send()).json();
     expect(a.duplicate).toBe(false);
     expect(c.duplicate).toBe(true);
     expect(c.hauntLevel).toBe(1);
+    expect(c.scare).toEqual(a.scare);
     await b.app.close();
   });
 
   it("Seal becomes available only at haunt level 5, and witnessed beats persist", async () => {
-    const d4 = mkdtempSync(join(tmpdir(), "haunted-dir4-"));
-    process.env.HAUNTED_LAB_DATA_DIR = d4;
-    const b = await boot();
+    const dir = freshDir();
+    const b = await boot(dir);
     let prof = (await b.app.inject({ method: "GET", url: "/api/profile", headers: hdr(b) })).json();
     expect(prof.sealAvailable).toBe(false);
     for (let i = 0; i < 5; i++) await fail(b, `seal-${i}`);
@@ -87,16 +108,14 @@ describe("haunt director over the API (A06/A07)", () => {
     expect(prof.sealAvailable).toBe(true);
     await b.app.inject({ method: "POST", url: "/api/profile/witness", headers: hdr(b), payload: { beat: "ending_seal" } });
     await b.app.close();
-    const b2 = await boot();
+    const b2 = await boot(dir);
     prof = (await b2.app.inject({ method: "GET", url: "/api/profile", headers: hdr(b2) })).json();
     expect(prof.witnessed).toContain("ending_seal");
     await b2.app.close();
   });
 
   it("serves persona endings for the release/seal sequences", async () => {
-    const d5 = mkdtempSync(join(tmpdir(), "haunted-dir5-"));
-    process.env.HAUNTED_LAB_DATA_DIR = d5;
-    const b = await boot();
+    const b = await boot(freshDir());
     const p = (await b.app.inject({ method: "GET", url: "/api/content/persona", headers: hdr(b) })).json();
     expect(p.endings.release.length).toBeGreaterThan(10);
     expect(p.endings.seal.length).toBeGreaterThan(10);

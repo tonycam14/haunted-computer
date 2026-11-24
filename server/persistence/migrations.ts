@@ -81,4 +81,12 @@ export const migrations: Migration[] = [
       ALTER TABLE profile ADD COLUMN witnessed TEXT NOT NULL DEFAULT '[]';
     `,
   },
+  {
+    // The committed response (including the chosen scare) so a duplicate event
+    // id returns exactly what the first request returned. NULL for older rows.
+    version: 3,
+    up: `
+      ALTER TABLE events ADD COLUMN result_json TEXT;
+    `,
+  },
 ];

@@ -3,7 +3,8 @@
 // the whole experience is driven by the keyboard.
 import { sleep } from "/core.js";
 import { initAudio, sfx } from "/audio.js";
-import { isScareActive, skipScare } from "/scare.js";
+import { isScareActive, handleScareKey } from "/scare.js";
+import { canvasGlow, canvasInk, canvasBackground } from "/sprites.js";
 
 export const screenEl = document.getElementById("screen");
 export const outputEl = document.getElementById("output");
@@ -30,20 +31,40 @@ export function print(text = "", cls = "") {
 export function printBlock(text, cls = "") { text.split("\n").forEach((l) => print(l, cls)); }
 export function clearScreen() { outputEl.innerHTML = ""; }
 
-export function typeLine(text, cls = "", speed = 10) {
+// Typewriter line. It stays hidden from screen readers while it types and is
+// exposed once complete, so the log announces it once instead of per character.
+// `skip` (optional) is polled each tick; when it returns true the rest prints at once.
+export function typeLine(text, cls = "", speed = 10, skip = null) {
   return new Promise((resolve) => {
     const div = document.createElement("div");
     if (cls) div.className = cls;
+    if (!text.length) { outputEl.appendChild(div); return resolve(); }
+    div.setAttribute("aria-hidden", "true");
     outputEl.appendChild(div);
-    if (!text.length) return resolve();
     let i = 0;
     const tick = () => {
+      if (skip && skip()) i = text.length - 1;
       div.textContent = text.slice(0, ++i);
       scrollToBottom();
-      if (i < text.length) setTimeout(tick, speed); else resolve();
+      if (i < text.length) setTimeout(tick, speed);
+      else { div.removeAttribute("aria-hidden"); resolve(); }
     };
     tick();
   });
+}
+
+// Screen-reader mirror for the canvas games (#game-status, polite). Only a new
+// string is written, so calling this every frame announces changes only.
+const gameStatusEl = document.getElementById("game-status");
+let lastStatus = "";
+export function announce(text) {
+  if (!gameStatusEl || !text || text === lastStatus) return;
+  lastStatus = text;
+  gameStatusEl.textContent = text;
+}
+function clearAnnounce() {
+  lastStatus = "";
+  if (gameStatusEl) gameStatusEl.textContent = "";
 }
 
 // ---------- input routing ----------
@@ -120,13 +141,15 @@ function tabComplete() {
 
 document.addEventListener("keydown", (e) => {
   initAudio();   // browsers require a gesture before audio can start
+  // Tab never moves focus out of the screen; Odell's menu and Tab completion
+  // still receive it below.
+  if (e.key === "Tab") e.preventDefault();
 
   // An active scare is skippable; skipping leads to the same aftermath.
-  if (isScareActive()) {
-    if (["Escape", "Enter", " "].includes(e.key)) { e.preventDefault(); skipScare(); }
-    return;
-  }
-  if (e.key === "Escape" && input.onEscape) { e.preventDefault(); input.onEscape(); return; }
+  // Held keys (auto-repeat) never skip, and skips need a short grace period.
+  if (isScareActive()) { handleScareKey(e); return; }
+  // Holding Escape must not toggle pause at key-repeat rate.
+  if (e.key === "Escape" && input.onEscape) { e.preventDefault(); if (!e.repeat) input.onEscape(); return; }
   if (input.keyHandler) { input.keyHandler(e); return; }
   if (!accepting) return;
 
@@ -158,16 +181,19 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) focus
 export function showCanvas(show) {
   canvas.classList.toggle("hidden", !show);
   terminalEl.classList.toggle("hidden", show);
+  if (!show) clearAnnounce();
 }
 export function clearCanvas() {
-  ctx.fillStyle = "#04120a";
+  ctx.fillStyle = canvasBackground();
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
+// Canvas text follows READABLE (no glow) and CONTRAST (high-contrast inks).
 export function canvasText(text, x, y, size, color, align = "left") {
+  const ink = canvasInk(color);
   ctx.save();
   ctx.font = `bold ${size}px "Courier New", monospace`;
   ctx.textAlign = align; ctx.textBaseline = "top";
-  ctx.shadowColor = color; ctx.shadowBlur = 6; ctx.fillStyle = color;
+  ctx.shadowColor = ink; ctx.shadowBlur = canvasGlow(6); ctx.fillStyle = ink;
   ctx.fillText(text, x, y);
   ctx.restore();
 }

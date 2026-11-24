@@ -6,7 +6,8 @@
 //
 // Integrity: invalid grammar and exploration never cost integrity. Only the
 // explicitly marked hazards do (wrong record code, the VOID, the corrupted file),
-// and each warns on first selection and needs a repeat to proceed.
+// and each warns on first selection and needs a repeat to proceed. A warning
+// arms only the very next command: anything but the exact repeat disarms it.
 
 export const ALIASES = {
   LS: "DIR", CAT: "READ", OPEN: "READ", GET: "TAKE", GRAB: "TAKE",
@@ -16,7 +17,7 @@ export const ALIASES = {
 export function createTerminalState(content) {
   return {
     cwd: content.start, inventory: [], codes: [], integrity: content.integrity,
-    completed: false, failed: false, hintsUsed: 0, armedHazards: [],
+    completed: false, failed: false, hintsUsed: 0, hintStep: null, armedHazards: [],
   };
 }
 
@@ -36,13 +37,14 @@ function resolveObject(content, state, token) {
   return null;
 }
 
-function hazard(content, state, hazardKey, armId) {
+// `armed` holds the arm key the PREVIOUS command left behind (runCommand clears
+// state.armedHazards before every command, so a warning lasts one command).
+function hazard(content, state, hazardKey, armId, armed) {
   const hz = content.hazards[hazardKey];
-  if (!state.armedHazards.includes(armId)) {
-    state.armedHazards.push(armId);
+  if (!armed.includes(armId)) {
+    state.armedHazards = [armId];
     return { output: `WARNING: ${hz.description} Repeat the command to proceed.` };
   }
-  state.armedHazards = state.armedHazards.filter((h) => h !== armId);
   state.integrity = Math.max(0, state.integrity - hz.integrityCost);
   if (state.integrity === 0) state.failed = true;
   return { output: `${hz.description} Integrity ${state.integrity}/${content.integrity}.`, integrityLost: true };
@@ -70,7 +72,9 @@ export function runCommand(content, state, input) {
     return { output: state.completed ? "The disk is whole. Nothing more to do." : "The terminal is dead." };
   }
   const parts = input.trim().split(/\s+/);
-  if (!parts[0]) return { output: "" };
+  if (!parts[0]) return { output: "" };   // a blank line is not a command; an armed warning stays
+  const armed = state.armedHazards ?? [];
+  state.armedHazards = [];                // only the exact repeat, right now, re-arms or fires
   const cmd = ALIASES[up(parts[0])] || up(parts[0]);
   const args = parts.slice(1);
   if (!content.allowedCommands.includes(cmd)) {
@@ -100,7 +104,7 @@ export function runCommand(content, state, input) {
       const id = resolveObject(content, state, args[0]);
       if (!id) return { output: `No such object: ${args[0]}` };
       const o = content.objects[id];
-      if (o.hazard) return hazard(content, state, o.hazardKey || "voidUse", `read:${id}`);
+      if (o.hazard) return hazard(content, state, o.hazardKey || "voidUse", `read:${id}`, armed);
       return { output: o.readable && o.readText ? o.readText : o.description };
     }
     case "TAKE": {
@@ -118,21 +122,27 @@ export function runCommand(content, state, input) {
     case "STATUS":
       return { output: `Integrity ${state.integrity}/${content.integrity}. Location ${state.cwd}.` };
     case "HINT": {
-      // Progressive: place, then object, then the exact action. Never alters the ending.
-      const h = Math.min(state.hintsUsed, content.hints.length - 1);
-      state.hintsUsed = Math.min(state.hintsUsed + 1, content.hints.length);
-      return { output: content.hints[h] };
+      // Follows progress: the hints of the next unsolved step, escalating from
+      // place, to object, to the exact action. Never alters the ending.
+      const step = nextStep(content, state);
+      if (!step) return { output: "The disk is whole." };
+      // Snapshots from before per-step hints only ever used the first step's hints.
+      if ((state.hintStep ?? content.puzzle[0].step) !== step.step) state.hintsUsed = 0;
+      state.hintStep = step.step;
+      const h = Math.min(state.hintsUsed, step.hints.length - 1);
+      state.hintsUsed = Math.min(state.hintsUsed + 1, step.hints.length);
+      return { output: step.hints[h] };
     }
     case "EXIT":
       state.failed = true; state.exited = true;
       return { output: "Leaving the terminal." };
     case "USE":
-      return handleUse(content, state, args);
+      return handleUse(content, state, args, armed);
   }
   return { output: `Unknown command '${parts[0]}'.` };
 }
 
-function handleUse(content, state, args) {
+function handleUse(content, state, args, armed) {
   const onIdx = args.findIndex((a) => up(a) === "ON");
   const left = onIdx >= 0 ? args.slice(0, onIdx) : args.slice(0, 1);
   const right = onIdx >= 0 ? args[onIdx + 1] : args[1];
@@ -141,14 +151,25 @@ function handleUse(content, state, args) {
   const targetId = resolveObject(content, state, right);
   if (!targetId) return { output: `No such target: ${right}` };
   const target = content.objects[targetId];
-  if (target.hazard) return hazard(content, state, target.hazardKey || "voidUse", `use:${targetId}`);
+  if (target.hazard) return hazard(content, state, target.hazardKey || "voidUse", `use:${targetId}`, armed);
 
   const step = nextStep(content, state);
   if (!step) return { output: "The disk is already whole." };
 
-  if (/^\d+$/.test(left[0])) {
-    if (step.code && step.target === targetId && left[0] === step.code) return applyStep(state, step);
-    if (targetId === "RECORD") return hazard(content, state, "wrongCode", `wrongcode:${targetId}`);
+  // A code may be typed the way the clue shows it ("3 1 4") or joined ("314").
+  if (left.every((t) => /^\d+$/.test(t))) {
+    const code = left.join("");
+    if (step.code && step.target === targetId && code === step.code) return applyStep(state, step);
+    const known = content.puzzle.find((p) => p.code === code);
+    if (known) {
+      // The right code at the wrong time is never punished.
+      if (known.target !== targetId) return { output: "That code does nothing here." };
+      const solved = content.puzzle.indexOf(known) < content.puzzle.indexOf(step);
+      return { output: solved ? "That lock is already open." : "The keypad stays dark. Something else must come first." };
+    }
+    const isKeypad = content.puzzle.some((p) => p.code && p.target === targetId);
+    // Armed per code: only repeating the same wrong code costs integrity.
+    if (isKeypad) return hazard(content, state, "wrongCode", `wrongcode:${targetId}:${code}`, armed);
     return { output: "That code does nothing here." };
   }
   const itemId = resolveObject(content, state, left[0]);

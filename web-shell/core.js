@@ -1,7 +1,8 @@
 // Shared client core: session token, API calls, settings, run persistence.
 // Settings are NON-SECRET preferences only. API keys never touch browser storage.
 
-export const session = { token: null, mode: "offline", dataDir: "(unknown)" };
+// `ended` turns true on the first 401: the token is gone and will not come back.
+export const session = { token: null, mode: "offline", dataDir: "(unknown)", ended: false };
 
 export function bootstrapToken() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -12,13 +13,29 @@ export function bootstrapToken() {
   }
 }
 
+// Every call has a deadline so a stalled backend can never freeze a game.
+// `timeoutMs` (default 5 s) combines with any caller-provided `signal`.
+export const API_TIMEOUT_MS = 5000;
+function deadline(ms, signal) {
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") return signal;
+  const timer = AbortSignal.timeout(ms);
+  if (!signal) return timer;
+  return typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer]) : signal;
+}
+
+// A 401 means this page's session token is gone (a reload scrubs it, or the
+// server restarted). It is not "offline", so callers can tell the player.
+export const isSessionEnded = (err) => !!err && err.sessionEnded === true;
+
 export async function api(path, options = {}) {
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  const { timeoutMs = API_TIMEOUT_MS, signal, ...rest } = options;
+  const headers = { "Content-Type": "application/json", ...(rest.headers || {}) };
   if (session.token) headers["x-session-token"] = session.token;
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, { ...rest, headers, signal: deadline(timeoutMs, signal) });
   if (!res.ok) {
     const err = new Error(`${path} -> ${res.status}`);
     err.status = res.status;
+    if (res.status === 401) { err.sessionEnded = true; session.ended = true; }
     try { err.body = await res.json(); } catch { /* ignore */ }
     throw err;
   }
@@ -39,8 +56,15 @@ const DEFAULTS = {
   onboarded: false,
 };
 export const settings = (() => {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
-  catch { return { ...DEFAULTS }; }
+  let s;
+  try { s = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
+  catch { s = { ...DEFAULTS }; }
+  // Stored levels are untrusted: a bad value must never become a volume spike.
+  for (const k of ["volume", "effects", "music"]) {
+    const n = Number(s[k]);
+    s[k] = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : DEFAULTS[k];
+  }
+  return s;
 })();
 export function saveSettings() {
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* storage blocked */ }
@@ -59,11 +83,14 @@ export function applyVisualSettings() {
 const runs = new Map(); // runId -> { rev, lastSaveAt }
 export const SAVE_MIN_GAP_MS = 5000;
 
-export async function newRun(gameId, seed, costumeId, difficulty = "standard") {
+// `contentVersion` is the version of the content object the game started with
+// (1 where a game has no client-side content).
+export async function newRun(gameId, seed, costumeId, difficulty = "standard", contentVersion = 1) {
+  const cv = Number.isInteger(contentVersion) && contentVersion > 0 ? contentVersion : 1;
   try {
     const r = await api("/api/runs", {
       method: "POST",
-      body: JSON.stringify({ gameId, seed, contentVersion: 1, costumeId, difficulty }),
+      body: JSON.stringify({ gameId, seed, contentVersion: cv, costumeId, difficulty }),
     });
     runs.set(r.runId, { rev: 0, lastSaveAt: 0 });
     return r.runId;
@@ -107,11 +134,13 @@ export async function loadResumable(gameId) {
   } catch { return null; }
 }
 
-const evId = () => `evt-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-
+// Event ids are derived from the run, so a repeated commit (retry, resume) is the
+// same event: the server replays the originally chosen scare instead of applying
+// a second penalty. Any non-2xx (409 run not active, 404 unknown run) or network
+// error falls back to the quiet knock.
 // Commit a failure ONCE and get the single scare chosen by the haunt director.
 export async function commitFailure(runId, gameId) {
-  const eventId = evId();
+  const eventId = `${runId}:run_failed`;
   try {
     const res = await api(`/api/runs/${runId}/events`, {
       method: "POST",
@@ -127,7 +156,7 @@ export async function commitComplete(runId, gameId, fragmentId, score, scoreMode
   try {
     await api(`/api/runs/${runId}/events`, {
       method: "POST",
-      body: JSON.stringify({ eventId: evId(), kind: "disk_complete", gameId, fragmentId, score, scoreMode }),
+      body: JSON.stringify({ eventId: `${runId}:disk_complete`, kind: "disk_complete", gameId, fragmentId, score, scoreMode }),
     });
   } catch { /* offline: progress still shown locally */ }
 }

@@ -13,29 +13,34 @@
 // ============================================================================
 import { sleep } from "/core.js";
 import { print, typeLine, clearScreen, showPrompt, showCanvas, canvas, ctx, canvasText, clearCanvas, input } from "/term.js";
-import { sfx } from "/audio.js";
-import { playScareById } from "/scare.js";
-import { applyHaunt, cinematicHold } from "/experience.js";
+import { initAudio, sfx } from "/audio.js";
+import { playScareById, isScareActive, handleScareKey } from "/scare.js";
+import { applyHaunt } from "/experience.js";
 import { SPRITES, drawSprite, drawTextTile } from "/sprites.js";
 
 let abort = false;
+let skipBeat = false;
 
+// This capture handler sees every key first, so it also starts audio and hands
+// Escape/Enter/Space to an active scare under the same rules as in a game.
 function armSkip() {
-  abort = false;
+  abort = false; skipBeat = false;
   const onKey = (e) => {
-    if (e.key === "Escape") abort = true;
-    window.__demoSkip = true;
+    initAudio();
     e.preventDefault(); e.stopImmediatePropagation();
+    if (isScareActive()) { handleScareKey(e); return; }
+    if (e.key === "Escape") abort = true;
+    skipBeat = true;
   };
   document.addEventListener("keydown", onKey, true);
   return () => document.removeEventListener("keydown", onKey, true);
 }
 
 async function beat(ms) {
-  window.__demoSkip = false;
+  skipBeat = false;
   const end = performance.now() + ms;
-  while (performance.now() < end && !window.__demoSkip && !abort) await sleep(40);
-  window.__demoSkip = false;
+  while (performance.now() < end && !skipBeat && !abort) await sleep(40);
+  skipBeat = false;
 }
 
 async function say(text, cls = "line-amber", speed = 22) {
@@ -64,7 +69,8 @@ function drawFakeBoard(highlightValid, playerX) {
   canvasText("DEMO · press any key to advance · ESC to exit", canvas.width / 2, canvas.height - 16, 11, "#58b87a", "center");
 }
 
-export async function runDemo() {
+// `hauntLevel` is the player's real level, restored when the tour ends.
+export async function runDemo(hauntLevel = 0) {
   const unskip = armSkip();
   const prevKeyHandler = input.keyHandler;
   try {
@@ -147,7 +153,7 @@ export async function runDemo() {
     print("");
   } finally {
     unskip();
-    applyHaunt(0);
+    applyHaunt(hauntLevel);           // back to the player's own lab
     showCanvas(false);
     input.keyHandler = prevKeyHandler ?? null;
     if (abort) { print("Demo ended. Type HELP or DISKS.", "line-dim"); }

@@ -21,6 +21,50 @@ describe("Crypt Runner content", () => {
   });
 });
 
+describe("ladders (map 0)", () => {
+  const onMap0 = (x: number, y: number) => {
+    const s = fresh(); C.loadMap(s, 0); s.enemies = [];
+    s.player.x = x; s.player.y = y;
+    return s;
+  };
+
+  it("climbing up off a ladder's top lands in the row 1 corridor", () => {
+    const s = onMap0(9, 2);                       // top rung, just under row 1
+    expect(C.cell(s, 9, 2)).toBe("H");
+    expect(C.canClimbUp(s, 9, 2)).toBe(true);
+    C.movePlayer(s, 0, -1);
+    expect(s.player).toEqual({ x: 9, y: 1 });
+    C.movePlayer(s, 1, 0);                        // and can walk the corridor from there
+    expect(s.player).toEqual({ x: 10, y: 1 });
+    C.movePlayer(s, -1, 0); C.movePlayer(s, 0, 1); // back down onto the ladder
+    expect(s.player).toEqual({ x: 9, y: 2 });
+  });
+
+  it("a ladder that ends above the floor can be grabbed from row 10", () => {
+    for (const x of [5, 9]) {
+      const s = onMap0(x, 10);
+      expect(C.cell(s, x, 9)).toBe("H");
+      C.movePlayer(s, 0, -1);
+      expect(s.player).toEqual({ x, y: 9 });
+    }
+  });
+
+  it("climbs from the floor all the way to row 1 on the x=9 ladder", () => {
+    const s = onMap0(9, 10);
+    for (let i = 0; i < 9; i++) C.movePlayer(s, 0, -1);
+    expect(s.player).toEqual({ x: 9, y: 1 });
+    C.movePlayer(s, 0, -1);                       // row 0 is solid
+    expect(s.player).toEqual({ x: 9, y: 1 });
+  });
+
+  it("no ladder, no way up", () => {
+    const s = onMap0(3, 10);
+    expect(C.canClimbUp(s, 3, 10)).toBe(false);
+    C.movePlayer(s, 0, -1);
+    expect(s.player).toEqual({ x: 3, y: 10 });
+  });
+});
+
 describe("skeleton behavior", () => {
   it("warns first, chases for a limited time, then rests", () => {
     const s = fresh(); C.loadMap(s, 0);

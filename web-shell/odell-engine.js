@@ -1,13 +1,14 @@
 // Something Below (Odell Lake) - pure, deterministic engine.
 //
-// Faithful to MECC's Odell Lake: you are one of six fish species, and each
-// encounter presents a lake creature. You pick one of FIVE actions -
+// Scoring follows the published table for MECC's Odell Lake (1986). Art, code
+// and text are original. You are one of six fish species, and each encounter
+// presents a lake creature. You pick one of FIVE actions -
 //   EAT, CHASE (away), IGNORE, SHALLOW (escape), DEEP (escape)
-// - and the outcome comes from the authentic species x creature x action matrix.
+// - and the outcome comes from the species x creature x action scoring table.
 // A cell is a point value (+20/+15/+10/+3/0/-3/-5) or "end" (you are killed).
-// There is a ~10% "unprecedented event" chance, as in the original. If the
-// timer runs out with no choice, it counts as IGNORE (also as in the original).
-// After every five moves you become a different species, as in the original.
+// There is a ~10% "unprecedented event" chance, as in the published rules. If
+// the timer runs out with no choice, it counts as IGNORE. After every five moves
+// you become a different species.
 //
 // The HOLLOW II haunt overlay sits on top: any harmful outcome feeds the shape
 // below (the lurker), which rises. A strongly positive outcome lets it settle.
@@ -20,7 +21,7 @@ export const ACTIONS = ["eat", "chase", "ignore", "shallow", "deep"];
 export function createOdellRun(content, opts = {}) {
   const seed = (opts.seed ?? 1) >>> 0;
   const rng = new SeededRng(seed);
-  // Scoring mode assigns the species randomly (authentic). A caller may force one.
+  // Scoring mode assigns the species randomly (per the published rules). A caller may force one.
   const species = opts.speciesId
     ? content.species.find((s) => s.id === opts.speciesId)
     : content.species[rng.nextInt(0, content.species.length - 1)];
@@ -43,7 +44,7 @@ export function createOdellRun(content, opts = {}) {
 }
 
 // The creatures this species can actually meet are the columns present in its
-// matrix row (keeps encounters ecologically valid, like the original).
+// matrix row (keeps encounters ecologically valid).
 function creaturePool(s) {
   return Object.keys(s.content.matrix[s.species.id]);
 }
@@ -81,9 +82,10 @@ function outcomeLine(s, action, cell, creatureId) {
     if (HARMLESS.has(creatureId)) return t.taken;                    // the shape below
     return action === "eat" ? t.end_eat : t.end_generic;
   }
-  const good = cell >= 10;                 // +10/+15/+20 are the "right" reads
-  const key = `${action}_${good ? "good" : "bad"}`;
-  return t[key] ?? (good ? "A good choice." : "A poor choice.");
+  // +10/+15/+20 are the "right" reads; 0..+9 neither helps nor hurts (the same
+  // split as the good/neutral/bad events in choose()).
+  const grade = cell >= 10 ? "good" : cell >= 0 ? "neutral" : "bad";
+  return t[`${action}_${grade}`] ?? (grade === "good" ? "A good choice." : grade === "neutral" ? "It makes no difference." : "A poor choice.");
 }
 
 /**
@@ -99,7 +101,7 @@ export function choose(s, action) {
   const events = [];
 
   // ~10% unprecedented event: the lake does something it never has. We model it
-  // as flipping this resolution's sign/severity, as the original's "different
+  // as flipping this resolution's sign/severity, as the published rules' "different
   // outcome" - a safe choice may bite, or a doomed one may spare you.
   let unprecedented = false, reprieve = false;
   if (s.rng.next() < s.content.unprecedentedChance) {
@@ -136,7 +138,7 @@ export function choose(s, action) {
     events.push({ type: "won" });
     return events;
   }
-  // Every N moves you become a different species (authentic), then meet a
+  // Every N moves you become a different species (published rules), then meet a
   // creature from the new species' food chain.
   if (s.encounter % s.content.speciesSwitchEvery === 0) {
     const others = s.content.species.filter((sp) => sp.id !== s.species.id);
@@ -148,7 +150,7 @@ export function choose(s, action) {
 }
 
 /**
- * The timer ran out with no choice made. In the original this counts as IGNORE.
+ * The timer ran out with no choice made. Per the published rules this counts as IGNORE.
  */
 export function timeOut(s) {
   if (s.status !== "playing") return [];
