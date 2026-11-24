@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Run tests when game logic changes",
+      "trigger": "PostFileSave",
+      "description": "Runs the vitest suite after simulation, engine, or rule code is saved.",
+      "matcher": "(server/game/.*\\.ts|web-shell/.*-engine\\.js|web-shell/game-core\\.js)$",
+      "action": {
+        "type": "command",
+        "command": "npx vitest run",
+        "timeout": 120
+      }
+    }
+  ]
+}

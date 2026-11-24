@@ -1,0 +1,24 @@
+; Godot 4 project file for The Haunted Computer Lab.
+; Compatibility renderer + GDScript, per spec section 8/14 (web export does not support C#).
+
+config_version=5
+
+[application]
+
+config/name="The Haunted Computer Lab"
+config/description="A local retro arcade with a haunting that escapes the monitor."
+run/main_scene="res://scenes/lab/LabRoot.tscn"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=1152
+window/size/viewport_height=648
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0

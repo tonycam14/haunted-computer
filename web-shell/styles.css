@@ -1,0 +1,398 @@
+/* ============================================================
+   HOLLOW II - a simulated vintage CRT terminal.
+   Beige monitor shell + green-phosphor screen with scanlines,
+   curvature, bloom, and flicker. Everything is keyboard-driven.
+   ============================================================ */
+
+:root {
+  --phosphor: #6dffa0;      /* bright green phosphor */
+  --phosphor-dim: #58b87a;  /* readable dim: lightened so help text stays legible */
+  --phosphor-glow: #b6ffce;
+  --glow: 0.35;             /* text-shadow strength; READABLE/contrast can zero it */
+  --amber: #ffb000;
+  --danger: #ff4136;
+  --screen-bg: #04120a;
+  --beige: #d8cdb0;
+  --beige-dark: #b3a888;
+  --beige-shadow: #8a8065;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background:
+    radial-gradient(ellipse at 50% 30%, #1a1a1f 0%, #0a0a0c 70%, #050506 100%);
+  font-family: "Courier New", ui-monospace, monospace;
+  overflow: hidden;
+  color: var(--phosphor);
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2vmin;
+}
+
+/* ---------- The beige monitor shell ---------- */
+#bezel {
+  position: relative;
+  width: min(96vw, 1100px);
+  aspect-ratio: 4 / 3;
+  max-height: 96vh;
+  padding: 3.2vmin 3.2vmin 6.5vmin;
+  border-radius: 2.4vmin;
+  background:
+    linear-gradient(145deg, var(--beige) 0%, var(--beige-dark) 60%, var(--beige-shadow) 100%);
+  box-shadow:
+    inset 0 2px 6px rgba(255, 255, 255, 0.4),
+    inset 0 -8px 20px rgba(0, 0, 0, 0.35),
+    0 24px 60px rgba(0, 0, 0, 0.7),
+    0 2px 0 rgba(0,0,0,0.4);
+}
+
+/* subtle plastic texture */
+#bezel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: repeating-linear-gradient(
+    90deg, rgba(0,0,0,0.015) 0 2px, transparent 2px 4px
+  );
+  pointer-events: none;
+}
+
+#brand {
+  position: absolute;
+  bottom: 1.4vmin;
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: bold;
+  letter-spacing: 0.5vmin;
+  font-size: 1.9vmin;
+  color: var(--beige-shadow);
+  text-shadow: 0 1px 0 rgba(255,255,255,0.3);
+  font-family: Arial, sans-serif;
+}
+
+#power-led {
+  position: absolute;
+  bottom: 2vmin;
+  right: 3.5vmin;
+  width: 1vmin;
+  height: 1vmin;
+  border-radius: 50%;
+  background: var(--phosphor);
+  box-shadow: 0 0 8px var(--phosphor), 0 0 2px #fff;
+  animation: ledpulse 4s ease-in-out infinite;
+}
+@keyframes ledpulse { 0%,100% { opacity: 0.85; } 50% { opacity: 0.4; } }
+
+/* ---------- The screen ---------- */
+#screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 3vmin / 4vmin;   /* gentle CRT curvature */
+  background:
+    radial-gradient(ellipse at 50% 50%, #06180d 0%, var(--screen-bg) 70%, #020a05 100%);
+  overflow: hidden;
+  box-shadow:
+    inset 0 0 6vmin rgba(0,0,0,0.9),
+    inset 0 0 1vmin rgba(77,255,122,0.08);
+  outline: none;
+  cursor: none;
+}
+
+/* text + canvas container.
+   A flex column that keeps the prompt pinned to the bottom and scrolls the
+   backlog above it. Generous bottom padding keeps the newest line clear of the
+   CRT curvature and the bezel's brand plate. Clips to the screen's rounded edge. */
+#terminal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;   /* content sits at the bottom, grows upward */
+  padding: 3.4vmin 3.8vmin 4.2vmin;
+  border-radius: inherit;      /* match the screen so text never enters the corner */
+  font-size: clamp(11px, 1.9vmin, 20px);
+  line-height: 1.35;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-word;
+  /* Soft, single-layer glow only. A heavy shadow smears small text and makes
+     the dim help lines hard to read, so keep it subtle and crisp. */
+  text-shadow: 0 0 calc(3px * var(--glow)) rgba(109, 255, 160, var(--glow));
+}
+
+/* The scrolling backlog. It takes the available height and scrolls internally,
+   so the prompt below it is always visible and never runs off the screen. */
+#output {
+  color: var(--phosphor);
+  white-space: pre-wrap;
+  overflow-y: auto;
+  min-height: 0;               /* lets the flex child actually shrink + scroll */
+  scrollbar-width: none;       /* hide the scrollbar; this is a CRT, not a browser */
+}
+#output::-webkit-scrollbar { display: none; }
+/* HTML whitespace between the prompt spans must not render; only typed text keeps spacing. */
+.prompt-line { white-space: normal; }
+.prompt-line .ps1, .prompt-line .input-echo { white-space: pre-wrap; }
+
+/* color accents inside the terminal */
+.line-dim { color: var(--phosphor-dim); }
+.line-amber { color: var(--amber); text-shadow: 0 0 calc(4px * var(--glow)) rgba(255, 176, 0, var(--glow)); }
+.line-danger { color: var(--danger); text-shadow: 0 0 calc(5px * var(--glow)) rgba(255, 65, 54, var(--glow)); }
+.line-bright { color: var(--phosphor-glow); }
+
+.prompt-line { color: var(--phosphor); margin-top: 0.3em; flex: 0 0 auto; }
+.ps1 { color: var(--phosphor-glow); }
+.input-echo { color: #fff; text-shadow: 0 0 6px var(--phosphor-glow); }
+
+.cursor {
+  color: var(--phosphor-glow);
+  animation: blink 1.05s steps(1) infinite;
+}
+@keyframes blink { 0%,49% { opacity: 1; } 50%,100% { opacity: 0; } }
+
+/* ---------- Canvas game layer ---------- */
+#game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  object-fit: contain;
+  padding: 2.5vmin;
+}
+
+/* ---------- CRT overlays ---------- */
+#scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px,
+    rgba(0, 0, 0, 0.22) 4px
+  );
+  z-index: 20;
+  mix-blend-mode: multiply;
+}
+
+#vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 21;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 55%,
+    rgba(0, 0, 0, 0.35) 85%,
+    rgba(0, 0, 0, 0.7) 100%
+  );
+}
+
+#flicker {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  background: rgba(77, 255, 122, 0.02);
+  animation: flick 0.12s steps(2) infinite;
+}
+@keyframes flick { 0% { opacity: 0.25; } 50% { opacity: 0.4; } 100% { opacity: 0.28; } }
+
+/* moving horizontal refresh band */
+#screen::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0;
+  height: 18%;
+  top: -18%;
+  z-index: 23;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(255, 255, 255, 0.025),
+    transparent
+  );
+  animation: refresh 7s linear infinite;
+}
+@keyframes refresh { 0% { top: -18%; } 100% { top: 118%; } }
+
+/* ---------- Scare overlay ---------- */
+#scare {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  color: var(--danger);
+  text-align: center;
+  font-size: clamp(14px, 2.6vmin, 28px);
+  text-shadow: 0 0 10px var(--danger);
+  padding: 4vmin;
+}
+
+.scare-card { text-align: center; }
+.scare-art {
+  font-family: inherit;
+  line-height: 1.1;
+  display: inline-block;
+  margin: 0 auto 2vmin;
+  text-shadow: 0 0 10px currentColor;
+  transform-origin: center;
+  white-space: pre;
+}
+.scare-caption { min-height: 1.4em; color: var(--phosphor-dim); font-size: 0.8em; letter-spacing: 0.1em; }
+
+/* Settings: CRT effects off ("clean screen") and high contrast. */
+#screen.no-crt #scanlines,
+#screen.no-crt #vignette,
+#screen.no-crt #flicker { display: none; }
+#screen.no-crt::before { display: none; }
+#screen.no-crt #terminal { text-shadow: none; }
+#screen.no-crt #terminal * { text-shadow: none !important; }
+/* Readable mode: kill all glow so small/dim text is crisp, but keep the CRT look. */
+body.readable { --glow: 0; }
+body.readable #terminal, body.readable #terminal * { text-shadow: none !important; }
+body.high-contrast {
+  --phosphor: #ffffff; --phosphor-dim: #d6d6d6; --phosphor-glow: #ffffff;
+  --amber: #ffe14d; --danger: #ff8a80; --screen-bg: #000; --glow: 0;
+}
+body.high-contrast #screen { background: #000; }
+body.high-contrast #terminal, body.high-contrast #terminal * { text-shadow: none !important; }
+body.reduced-motion #flicker,
+body.reduced-motion #screen::before,
+body.reduced-motion #power-led { animation: none; }
+body.reduced-motion .cursor { animation: none; opacity: 1; }
+
+#keygrab {
+  position: absolute;
+  opacity: 0;
+  width: 1px; height: 1px;
+  left: -9999px;
+}
+
+.hidden { display: none !important; }
+
+/* reduced motion: kill all the moving CRT effects */
+@media (prefers-reduced-motion: reduce) {
+  #flicker, #screen::before, #power-led { animation: none; }
+  .cursor { animation: none; opacity: 1; }
+}
+
+/* ============================================================
+   CINEMATIC LAYER - award polish.
+   Lab degradation (haunt level), the behind-the-glass figure,
+   screen shake, and the cold-open vignette. Honors reduced motion
+   and high-contrast (which strip the heavy effects).
+   ============================================================ */
+
+/* Haunt escalation: the screen itself decays as hauntLevel climbs.
+   Applied as #screen.haunt-1 .. .haunt-5. Each step adds a little wrongness. */
+#screen { transition: filter 1.5s ease, background 1.5s ease; }
+#screen.haunt-1 { filter: hue-rotate(-4deg) saturate(1.05); }
+#screen.haunt-2 { filter: hue-rotate(-8deg) saturate(1.1) contrast(1.03); }
+#screen.haunt-3 { filter: hue-rotate(-14deg) saturate(1.15) contrast(1.06); }
+#screen.haunt-4 { filter: hue-rotate(10deg) saturate(1.2) contrast(1.1); }
+#screen.haunt-5 { filter: hue-rotate(18deg) saturate(1.3) contrast(1.15) brightness(0.96); }
+
+/* The glow and flicker intensify with haunt level (CSS var driven in core.js). */
+#screen.haunt-3 #flicker, #screen.haunt-4 #flicker, #screen.haunt-5 #flicker {
+  background: rgba(120, 60, 90, 0.04);
+}
+#screen.haunt-4 #vignette, #screen.haunt-5 #vignette {
+  background: radial-gradient(ellipse at 48% 46%, transparent 40%, rgba(40, 0, 10, 0.5) 82%, rgba(0,0,0,0.85) 100%);
+}
+
+/* "Dead pixels" and dust specks that accrue at higher haunt. Pure CSS, cheap. */
+#decay {
+  position: absolute; inset: 0; z-index: 24; pointer-events: none; opacity: 0;
+  transition: opacity 2s ease;
+  background-image:
+    radial-gradient(1px 1px at 20% 30%, rgba(255,80,80,0.5), transparent),
+    radial-gradient(1px 1px at 72% 18%, rgba(255,80,80,0.4), transparent),
+    radial-gradient(1px 1px at 55% 77%, rgba(200,107,255,0.4), transparent),
+    radial-gradient(2px 1px at 33% 62%, rgba(0,0,0,0.6), transparent),
+    radial-gradient(1px 2px at 85% 55%, rgba(0,0,0,0.5), transparent);
+}
+#screen.haunt-2 #decay { opacity: 0.4; }
+#screen.haunt-3 #decay { opacity: 0.7; }
+#screen.haunt-4 #decay { opacity: 1; }
+#screen.haunt-5 #decay { opacity: 1; filter: contrast(1.3); }
+
+/* The figure standing in the room, revealed when the camera pulls back.
+   Lives OUTSIDE the screen (on the page) so it reads as "in the room." */
+#room-figure {
+  position: fixed; z-index: 55; pointer-events: none; margin: 0;
+  right: 5vw; bottom: 8vh;
+  font-family: "Courier New", monospace; line-height: 1.05;
+  font-size: 1.5vmin; white-space: pre;
+  color: #6a1414; text-shadow: 0 0 8px rgba(120, 20, 20, 0.6);
+  opacity: 0; transform: translateY(12px) scale(0.98);
+  transition: opacity 1.4s ease, transform 1.6s ease;
+}
+#room-figure.show { opacity: 1; transform: translateY(0) scale(1); }
+#room-figure.near { color: #9a1c1c; font-size: 1.9vmin; right: 8vw; bottom: 12vh; }
+
+/* Camera: pull the whole bezel back to reveal the room around it. */
+#bezel { transition: transform 1.3s cubic-bezier(.22,.61,.36,1); transform-origin: center; }
+#bezel.pulled { transform: translateX(-13%) scale(0.72) rotateY(6deg); }
+#stage-room {
+  position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
+  transition: opacity 1.3s ease;
+  background:
+    radial-gradient(ellipse at 70% 60%, rgba(30,10,14,0.0) 0%, rgba(8,4,6,0.0) 100%);
+}
+#stage-room.show { opacity: 1; background: radial-gradient(ellipse at 72% 62%, rgba(40,16,22,0.35) 0%, rgba(4,2,3,0.9) 70%); }
+
+/* Screen shake for the set-piece (short, bounded; off under reduced motion). */
+@keyframes shake {
+  0%,100% { transform: translate(0,0); }
+  20% { transform: translate(-3px, 2px); }
+  40% { transform: translate(3px, -2px); }
+  60% { transform: translate(-2px, -2px); }
+  80% { transform: translate(2px, 2px); }
+}
+#bezel.shake { animation: shake 0.45s ease-in-out 1; }
+body.reduced-motion #bezel.shake { animation: none; }
+body.reduced-motion #bezel.pulled { transform: scale(0.82); }   /* cut, no travel/rotate */
+body.reduced-motion #room-figure { transition: opacity 0.2s; transform: none; }
+
+/* Cold-open: everything begins near-black and warms up as the tube "powers on". */
+#screen.cold { background: #000; }
+#screen.warming { animation: warmup 1.6s ease-out 1; }
+@keyframes warmup {
+  0% { filter: brightness(0.1) blur(2px); }
+  30% { filter: brightness(1.6) blur(0); }
+  100% { filter: brightness(1) blur(0); }
+}
+body.reduced-motion #screen.warming { animation: none; }
+
+/* A single horizontal "tube collapse" wipe used on power-down / seal. */
+#collapse {
+  position: absolute; left: 0; right: 0; top: 50%; height: 0; z-index: 70;
+  background: var(--phosphor-glow); box-shadow: 0 0 30px var(--phosphor-glow);
+  opacity: 0; pointer-events: none;
+}
+#collapse.go { animation: collapse 0.9s ease-in forwards; }
+@keyframes collapse {
+  0% { height: 0; opacity: 0; top: 50%; }
+  40% { height: 3px; opacity: 1; top: 50%; }
+  70% { height: 3px; opacity: 1; }
+  100% { height: 3px; opacity: 0; width: 20%; left: 40%; }
+}
+
+/* High contrast removes the mood tints; readability wins. */
+body.high-contrast #screen[class*="haunt-"] { filter: none; }
+body.high-contrast #decay { display: none; }

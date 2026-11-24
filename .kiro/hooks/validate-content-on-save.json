@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Validate content on save",
+      "trigger": "PostFileSave",
+      "description": "Re-runs schema, crypt reachability, and board checks whenever shipped content JSON changes.",
+      "matcher": "content/.*\\.json$",
+      "action": {
+        "type": "command",
+        "command": "npm run validate:content",
+        "timeout": 90
+      }
+    }
+  ]
+}

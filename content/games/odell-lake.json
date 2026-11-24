@@ -1,0 +1,601 @@
+{
+  "gameId": "odell-lake",
+  "contentVersion": 3,
+  "title": "Something Below",
+  "fragmentId": "frag-odell-lake",
+  "encountersToSurvive": 10,
+  "lurkerMax": 6,
+  "unprecedentedChance": 0.1,
+  "actions": [
+    "eat",
+    "chase",
+    "ignore",
+    "shallow",
+    "deep"
+  ],
+  "actionLabels": {
+    "eat": "EAT",
+    "chase": "CHASE AWAY",
+    "ignore": "IGNORE",
+    "shallow": "SHALLOW ESCAPE",
+    "deep": "DEEP ESCAPE"
+  },
+  "species": [
+    {
+      "id": "blueback_salmon",
+      "name": "Blueback Salmon"
+    },
+    {
+      "id": "chub",
+      "name": "Chub"
+    },
+    {
+      "id": "dolly_varden",
+      "name": "Dolly Varden"
+    },
+    {
+      "id": "mackinaw_trout",
+      "name": "Mackinaw Trout"
+    },
+    {
+      "id": "rainbow_trout",
+      "name": "Rainbow Trout"
+    },
+    {
+      "id": "whitefish",
+      "name": "Whitefish"
+    }
+  ],
+  "creatures": {
+    "animal_plankton": {
+      "name": "a cloud of animal plankton",
+      "position": "surface"
+    },
+    "bottom_organisms": {
+      "name": "bottom organisms in the silt",
+      "position": "deep"
+    },
+    "insects_larvae": {
+      "name": "insects and larvae near the surface",
+      "position": "surface"
+    },
+    "mass_of_algae": {
+      "name": "a drifting mass of algae",
+      "position": "mid"
+    },
+    "chub": {
+      "name": "a Chub",
+      "position": "mid"
+    },
+    "whitefish": {
+      "name": "a Whitefish",
+      "position": "mid"
+    },
+    "blueback_salmon": {
+      "name": "a Blueback Salmon",
+      "position": "mid"
+    },
+    "rainbow_trout": {
+      "name": "a Rainbow Trout",
+      "position": "mid"
+    },
+    "dolly_varden": {
+      "name": "a Dolly Varden",
+      "position": "mid"
+    },
+    "mackinaw_trout": {
+      "name": "a Mackinaw Trout, larger than you",
+      "position": "mid"
+    },
+    "osprey": {
+      "name": "an osprey diving from above",
+      "position": "above"
+    },
+    "otter": {
+      "name": "a river otter, fast and sleek",
+      "position": "mid"
+    }
+  },
+  "matrix": {
+    "blueback_salmon": {
+      "animal_plankton": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "bottom_organisms": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "chub": {
+        "eat": -3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "dolly_varden": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "insects_larvae": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "mackinaw_trout": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": 20,
+        "deep": "end"
+      },
+      "mass_of_algae": {
+        "eat": 0,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "osprey": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "otter": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "rainbow_trout": {
+        "eat": -3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "whitefish": {
+        "eat": -3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      }
+    },
+    "chub": {
+      "animal_plankton": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "bottom_organisms": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "blueback_salmon": {
+        "eat": -5,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "dolly_varden": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "insects_larvae": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "mackinaw_trout": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": 20,
+        "deep": "end"
+      },
+      "mass_of_algae": {
+        "eat": 20,
+        "chase": -3,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "osprey": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "otter": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "rainbow_trout": {
+        "eat": -5,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "whitefish": {
+        "eat": -5,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      }
+    },
+    "dolly_varden": {
+      "animal_plankton": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "bottom_organisms": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "blueback_salmon": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "chub": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "insects_larvae": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "mackinaw_trout": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": 20,
+        "deep": "end"
+      },
+      "mass_of_algae": {
+        "eat": 0,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "osprey": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "otter": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "rainbow_trout": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "whitefish": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      }
+    },
+    "mackinaw_trout": {
+      "animal_plankton": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "bottom_organisms": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "blueback_salmon": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "chub": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "insects_larvae": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "dolly_varden": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "mass_of_algae": {
+        "eat": 0,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "osprey": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": 20,
+        "shallow": "end",
+        "deep": 20
+      },
+      "otter": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "rainbow_trout": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "whitefish": {
+        "eat": 15,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      }
+    },
+    "rainbow_trout": {
+      "animal_plankton": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "bottom_organisms": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "blueback_salmon": {
+        "eat": -3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "chub": {
+        "eat": -3,
+        "chase": 10,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "insects_larvae": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "mackinaw_trout": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": 20,
+        "deep": "end"
+      },
+      "mass_of_algae": {
+        "eat": 0,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "osprey": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "otter": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "dolly_varden": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "whitefish": {
+        "eat": -3,
+        "chase": 10,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      }
+    },
+    "whitefish": {
+      "animal_plankton": {
+        "eat": 3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "bottom_organisms": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "blueback_salmon": {
+        "eat": -3,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "chub": {
+        "eat": -3,
+        "chase": 10,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "insects_larvae": {
+        "eat": 20,
+        "chase": -5,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      },
+      "mackinaw_trout": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": 20,
+        "deep": "end"
+      },
+      "mass_of_algae": {
+        "eat": 0,
+        "chase": -3,
+        "ignore": 10,
+        "shallow": -3,
+        "deep": -3
+      },
+      "osprey": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": 20,
+        "shallow": "end",
+        "deep": 20
+      },
+      "otter": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "dolly_varden": {
+        "eat": "end",
+        "chase": "end",
+        "ignore": "end",
+        "shallow": "end",
+        "deep": 20
+      },
+      "rainbow_trout": {
+        "eat": -3,
+        "chase": 10,
+        "ignore": -3,
+        "shallow": -5,
+        "deep": -5
+      }
+    }
+  },
+  "lurkerStages": [
+    "the deep is quiet",
+    "a pale smudge, far below",
+    "a shape holding still in the dark water",
+    "something the size of you, rising",
+    "a wide body beneath you, patient",
+    "it is directly beneath you. it has always been beneath you"
+  ],
+  "outcomeText": {
+    "eat_good": "You strike and feed. Strength returns.",
+    "eat_bad": "You bite something you should not have. It costs you.",
+    "chase_good": "You drive it off. The water clears.",
+    "chase_bad": "You waste energy chasing the wrong thing.",
+    "ignore_good": "You let it pass. Nothing happens, and nothing is wrong with that.",
+    "ignore_bad": "You ignore the wrong thing. A mistake.",
+    "shallow_good": "You slip into the shallows. It cannot follow.",
+    "shallow_bad": "The shallows are the wrong choice here.",
+    "deep_good": "You dive into the dark and lose it above you.",
+    "deep_bad": "You dive, but this was not the thing to dive from.",
+    "end_eat": "It was bigger than you. The water turns red.",
+    "end_generic": "You chose wrong. It takes you.",
+    "unprecedented": "Something happens that the lake has never done before.",
+    "hooked": "It was bait. A line snaps tight and hauls you out of the lake.",
+    "taken": "Something rises from the deep and takes you."
+  },
+  "speciesSwitchEvery": 5
+}

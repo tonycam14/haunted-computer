@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HOLLOW II</title>
+    <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'&gt;&lt;rect width='16' height='16' fill='%2304120a'/&gt;&lt;text y='13' x='2' font-family='monospace' font-size='12' fill='%234dff7a'&gt;II&lt;/text&gt;&lt;/svg&gt;" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <!-- The darkened lab around the monitor; revealed when the camera pulls back. -->
+    <div id="stage-room" aria-hidden="true"></div>
+    <!-- A figure standing in the room (outside the screen) at high haunt. -->
+    <pre id="room-figure" aria-hidden="true"></pre>
+
+    <!-- The whole experience lives inside a simulated CRT monitor. -->
+    <div id="bezel">
+      <div id="screen" class="crt" tabindex="0" aria-label="HOLLOW II terminal">
+        <div id="scanlines" aria-hidden="true"></div>
+        <div id="vignette" aria-hidden="true"></div>
+        <div id="flicker" aria-hidden="true"></div>
+        <div id="decay" aria-hidden="true"></div>
+        <div id="collapse" aria-hidden="true"></div>
+
+        <!-- Terminal output + prompt. Everything is typed; nothing is clicked. -->
+        <div id="terminal" role="log" aria-live="polite">
+          <div id="output"></div>
+          <div id="prompt-line" class="prompt-line">
+            <span id="ps1" class="ps1">HOLLOW:\&gt;</span>
+            <span id="input-echo" class="input-echo"></span><span id="cursor" class="cursor">█</span>
+          </div>
+        </div>
+
+        <!-- Canvas layer for the grid/maze games, drawn in a retro pixel style. -->
+        <canvas id="game-canvas" class="hidden" width="640" height="400" aria-label="game screen"></canvas>
+
+        <!-- Scare overlay. -->
+        <div id="scare" class="hidden" aria-hidden="true"></div>
+
+        <!-- Hidden input to capture keystrokes on mobile/focus. -->
+        <input
+          id="keygrab"
+          type="text"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-hidden="true"
+        />
+      </div>
+      <div id="brand">HOLLOW II</div>
+      <div id="power-led" aria-hidden="true"></div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

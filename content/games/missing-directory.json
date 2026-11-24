@@ -1,0 +1,161 @@
+{
+  "gameId": "missing-directory",
+  "contentVersion": 1,
+  "title": "The Missing Directory",
+  "fragmentId": "frag-missing-directory",
+  "integrity": 3,
+  "start": "/LAB",
+  "directories": {
+    "/": {
+      "name": "/",
+      "description": "The root of an impossible disk. A broken BOOT object flickers here.",
+      "objects": [
+        "BOOT",
+        "VOID"
+      ]
+    },
+    "/LAB": {
+      "name": "/LAB",
+      "description": "A cramped lab directory. NOTE.TXT is pinned to the listing. A LAMP sits in the corner.",
+      "objects": [
+        "NOTE.TXT",
+        "LAMP"
+      ]
+    },
+    "/ARCHIVE": {
+      "name": "/ARCHIVE",
+      "description": "Shelves of dead files. A dark INDEX object waits, unreadable in the gloom. A file marked CORRUPT.DAT hums wrongly.",
+      "objects": [
+        "INDEX",
+        "CORRUPT.DAT"
+      ]
+    },
+    "/BOOT": {
+      "name": "/BOOT",
+      "description": "The boot directory. A locked RECORD demands a three-symbol code.",
+      "objects": [
+        "RECORD"
+      ]
+    }
+  },
+  "objects": {
+    "NOTE.TXT": {
+      "id": "NOTE.TXT",
+      "aliases": [
+        "NOTE"
+      ],
+      "description": "A note. It reads: THE INDEX REMEMBERS THE LIGHT.",
+      "readable": true,
+      "readText": "THE INDEX REMEMBERS THE LIGHT.",
+      "takeable": false
+    },
+    "LAMP": {
+      "id": "LAMP",
+      "aliases": [
+        "LIGHT"
+      ],
+      "description": "A small battery lamp. Still has a charge.",
+      "takeable": true
+    },
+    "INDEX": {
+      "id": "INDEX",
+      "aliases": [],
+      "description": "A dark index card catalog. Too dim to read without light.",
+      "takeable": false
+    },
+    "RECORD": {
+      "id": "RECORD",
+      "aliases": [],
+      "description": "A locked boot record. A three-symbol keypad glows faintly.",
+      "takeable": false
+    },
+    "BOOT": {
+      "id": "BOOT",
+      "aliases": [],
+      "description": "The broken boot object. A sector is missing from its core.",
+      "takeable": false
+    },
+    "VOID": {
+      "id": "VOID",
+      "aliases": [],
+      "description": "A hole where a file used to be. It pulls at the cursor. [HAZARD]",
+      "takeable": false,
+      "hazard": true,
+      "hazardKey": "voidUse"
+    },
+    "SECTOR": {
+      "id": "SECTOR",
+      "aliases": [],
+      "description": "The missing boot sector, recovered from the record.",
+      "takeable": true
+    },
+    "CORRUPT.DAT": {
+      "id": "CORRUPT.DAT",
+      "aliases": [
+        "CORRUPT"
+      ],
+      "description": "A corrupted file. The listing warns: DO NOT OPEN. [HAZARD]",
+      "takeable": false,
+      "hazard": true,
+      "hazardKey": "corruptFile"
+    }
+  },
+  "puzzle": [
+    {
+      "step": 1,
+      "command": "USE",
+      "item": "LAMP",
+      "target": "INDEX",
+      "reveals": "The lamp light falls across the index. Three symbols surface: 3 1 4.",
+      "grantsCode": "314"
+    },
+    {
+      "step": 2,
+      "command": "USE",
+      "code": "314",
+      "target": "RECORD",
+      "reveals": "The record unlocks. A MISSING SECTOR spills out.",
+      "grantsItem": "SECTOR"
+    },
+    {
+      "step": 3,
+      "command": "USE",
+      "item": "SECTOR",
+      "target": "BOOT",
+      "reveals": "The sector seats into the boot core. The disk is whole again.",
+      "completesDisk": true
+    }
+  ],
+  "hazards": {
+    "wrongCode": {
+      "description": "That code is rejected. The keypad bites back.",
+      "integrityCost": 1
+    },
+    "voidUse": {
+      "description": "You feed the VOID. It feeds back.",
+      "integrityCost": 1
+    },
+    "corruptFile": {
+      "description": "Opening the corrupted file tears at the terminal.",
+      "integrityCost": 1
+    }
+  },
+  "hints": [
+    "Look in /LAB. Something there remembers.",
+    "Read NOTE.TXT, then take the LAMP.",
+    "Use the LAMP on the INDEX in /ARCHIVE to reveal the code."
+  ],
+  "allowedCommands": [
+    "HELP",
+    "LOOK",
+    "DIR",
+    "CD",
+    "READ",
+    "TAKE",
+    "USE",
+    "INVENTORY",
+    "STATUS",
+    "HINT",
+    "EXIT"
+  ]
+}

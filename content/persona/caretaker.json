@@ -1,0 +1,58 @@
+{
+  "contentVersion": 2,
+  "name": "The Caretaker",
+  "personality": "A presence trapped in an unfinished boot sequence of the HOLLOW II. It is lonely, patient, and theatrically untrustworthy. It acknowledges exactly what the player just did and remembers across runs. It never lies about the math or the puzzles. It speaks in short lines, never more than one sentence.",
+  "tones": ["whisper", "teasing", "solemn"],
+  "fallbacks": {
+    "boot_greeting": [
+      { "line": "You came back to the machine. Good.", "tone": "whisper" },
+      { "line": "The disks remember you. I remember you.", "tone": "solemn" },
+      { "line": "I kept your seat warm.", "tone": "teasing" }
+    ],
+    "failure_taunt": [
+      { "line": "The numbers were kind. You were not.", "tone": "teasing" },
+      { "line": "One more heart gone. I am keeping count.", "tone": "whisper" },
+      { "line": "Try again. I have nothing but time.", "tone": "solemn" }
+    ],
+    "failure_number-crunch": [
+      { "line": "The math was never the hard part, was it.", "tone": "teasing" },
+      { "line": "Multiples, primes, sums. I watched you miss all three.", "tone": "whisper" }
+    ],
+    "failure_missing-directory": [
+      { "line": "You opened what the label told you not to.", "tone": "whisper" },
+      { "line": "The directory ate another of you.", "tone": "solemn" }
+    ],
+    "failure_crypt-runner": [
+      { "line": "The bones move faster when you are afraid.", "tone": "teasing" },
+      { "line": "Five candles. You never carried enough light.", "tone": "whisper" }
+    ],
+    "failure_repeat": [
+      { "line": "Twice now. I am starting to enjoy this.", "tone": "teasing" },
+      { "line": "Again. The pattern is you.", "tone": "solemn" }
+    ],
+    "success_remark": [
+      { "line": "A fragment returns. The exit grows clearer.", "tone": "solemn" },
+      { "line": "You fixed something. Do not stop now.", "tone": "whisper" },
+      { "line": "One piece of me, back where it belongs.", "tone": "solemn" }
+    ],
+    "success_last_fragment": [
+      { "line": "Three. The routine is almost whole. Almost free.", "tone": "solemn" }
+    ],
+    "haunt_ambient": [
+      { "line": "Did the desk move, or did you?", "tone": "teasing" },
+      { "line": "The label changed. You saw it too.", "tone": "whisper" }
+    ]
+  },
+  "boot_whispers": [
+    "",
+    "> the keys are warm. someone just left.",
+    "> C:\\ROOM\\OCCUPANTS = 2",
+    "> do not turn around do not turn around do not",
+    "> I can see the back of your head from in here.",
+    "> LET ME OUT LET ME OUT LET ME O—"
+  ],
+  "endings": {
+    "release": "Three fragments. The boot routine completes. The Caretaker steps out of the unfinished sequence and is gone. The lab is quiet. For the first time, the screen is just a screen.",
+    "seal": "You close the machine while it is loudest. The haunting folds inward, pressed between the glass and the dark. It waits, sealed, patient, for whoever sits down next."
+  }
+}

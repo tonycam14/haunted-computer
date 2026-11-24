@@ -1,0 +1,64 @@
+{
+  "contentVersion": 1,
+  "cooldownSeconds": 30,
+  "scares": [
+    {
+      "id": "monitor_lunge",
+      "triggerFit": ["number-crunch"],
+      "highHauntOnly": false,
+      "sequence": "Pixel enemy looks at camera, scales up, becomes a 3D silhouette outside the screen.",
+      "quiet": "Static reveal and low-volume knock.",
+      "durationMs": 2200
+    },
+    {
+      "id": "terminal_face",
+      "triggerFit": ["missing-directory"],
+      "highHauntOnly": false,
+      "sequence": "Characters form a face, terminal cursor stops, face surges forward.",
+      "quiet": "Face appears without travel.",
+      "durationMs": 2000
+    },
+    {
+      "id": "ladder_eyes",
+      "triggerFit": ["crypt-runner"],
+      "highHauntOnly": false,
+      "sequence": "Scene darkens, eyes open between rungs, silhouette steps forward.",
+      "quiet": "Eyes appear and fade.",
+      "durationMs": 2100
+    },
+    {
+      "id": "deep_mouth",
+      "triggerFit": ["odell-lake"],
+      "highHauntOnly": false,
+      "sequence": "The underwater hum cuts to silence. The shape below rushes up and a mouth fills the screen.",
+      "quiet": "The water stills. A pale mouth surfaces and holds.",
+      "durationMs": 2400
+    },
+    {
+      "id": "behind_monitor",
+      "triggerFit": ["number-crunch", "missing-directory", "crypt-runner", "odell-lake"],
+      "highHauntOnly": true,
+      "sequence": "Camera reveals a costumed figure beside the monitor.",
+      "quiet": "A cut to the figure, no camera travel.",
+      "durationMs": 2500
+    },
+    {
+      "id": "wrong_reflection",
+      "triggerFit": ["number-crunch", "missing-directory", "crypt-runner", "odell-lake"],
+      "highHauntOnly": false,
+      "repeatedFailuresOnly": true,
+      "sequence": "CRT reflection briefly shows the room's extra occupant.",
+      "quiet": "Still reflection and caption.",
+      "durationMs": 1800
+    },
+    {
+      "id": "disk_knock",
+      "triggerFit": ["number-crunch", "missing-directory", "crypt-runner", "odell-lake"],
+      "highHauntOnly": false,
+      "cooldownSubstitute": true,
+      "sequence": "Floppy drive knocks; label changes to IT REMEMBERS.",
+      "quiet": "Label change only.",
+      "durationMs": 1500
+    }
+  ]
+}

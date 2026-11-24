@@ -1,0 +1,35 @@
+node_modules/
+dist/
+*.log
+*.tsbuildinfo
+coverage/
+# Local app data / databases produced at runtime
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+data/
+# Secrets - never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+# Godot
+game/.godot/
+game/.import/
+game/export/
+game/export_presets.cfg
+export_presets.cfg.local
+# Godot web export lands here (tools/build-game.ts)
+web-shell/game/
+# OS
+.DS_Store
+Thumbs.db
+# Packaging output
+build-artifacts/
+# Test and capture output
+test-results/
+playwright-report/
+blob-report/
+.playwright-mcp/
+shots/

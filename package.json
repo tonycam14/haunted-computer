@@ -1,0 +1,44 @@
+{
+  "name": "haunted-computer-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Haunted Computer Lab - a local retro arcade with a haunting that escapes the monitor.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "doctor": "tsx tools/doctor.ts",
+    "dev": "tsx watch server/index.ts",
+    "start": "node dist/server/index.js",
+    "build:server": "tsc -p tsconfig.json",
+    "build:game": "tsx tools/build-game.ts",
+    "build": "npm run build:server && npm run build:game",
+    "validate:content": "tsx tools/validate-content.ts",
+    "package": "tsx tools/package.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "capture": "tsx tools/capture.ts",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "^10.2.2",
+    "@fastify/static": "^10.1.8",
+    "better-sqlite3": "^13.0.3",
+    "env-paths": "^3.0.0",
+    "fastify": "^5.2.1",
+    "open": "^10.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.5",
+    "playwright": "^1.64.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4",
+    "prettier": "^3.4.2"
+  }
+}

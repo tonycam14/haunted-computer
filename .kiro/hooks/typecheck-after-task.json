@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Type-check after each spec task",
+      "trigger": "PostTaskExec",
+      "description": "Compiles the server and runs all tests after a spec task completes.",
+      "action": {
+        "type": "command",
+        "command": "npm run build:server && npx vitest run",
+        "timeout": 180
+      }
+    }
+  ]
+}

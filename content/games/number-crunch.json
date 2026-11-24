@@ -1,0 +1,33 @@
+{
+  "gameId": "number-crunch",
+  "contentVersion": 1,
+  "title": "Number Crunch After Dark",
+  "fragmentId": "frag-number-crunch",
+  "stages": [
+    {
+      "index": 0,
+      "rule": { "kind": "multiples", "k": 3 },
+      "board": { "minValid": 8, "maxValid": 12, "minInvalid": 8, "valueMin": 1, "valueMax": 30 },
+      "enemies": [{ "type": "sheet_ghost", "count": 1 }]
+    },
+    {
+      "index": 1,
+      "rule": { "kind": "primes" },
+      "board": { "minValid": 8, "maxValid": 12, "minInvalid": 8, "valueMin": 2, "valueMax": 40 },
+      "enemies": [
+        { "type": "sheet_ghost", "count": 1 },
+        { "type": "pumpkin_stalker", "count": 1 }
+      ]
+    },
+    {
+      "index": 2,
+      "rule": { "kind": "expression", "target": 12 },
+      "board": { "minValid": 8, "maxValid": 12, "minInvalid": 8, "valueMin": 1, "valueMax": 30 },
+      "enemies": [
+        { "type": "sheet_ghost", "count": 1 },
+        { "type": "pumpkin_stalker", "count": 1 },
+        { "type": "bandage_beast", "count": 1 }
+      ]
+    }
+  ]
+}
