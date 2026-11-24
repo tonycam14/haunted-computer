@@ -121,7 +121,15 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Bui
     },
   });
 
-  await app.register(rateLimit, { max: 240, timeWindow: "1 minute" });
+  // Only API calls count toward the limit. Static files (the page, its scripts and
+  // styles) are excluded, so reloading the page can never lock the player out.
+  // The browser test harness (same gate as the test token route) replays whole
+  // journeys far faster than a person can type, so it gets a higher ceiling.
+  await app.register(rateLimit, {
+    max: testTokenRoute ? 5000 : 240,
+    timeWindow: "1 minute",
+    allowList: (req) => !API_PATH.test(decodedPathname(req.url) ?? req.url),
+  });
 
   // Close the database with the app (also flushes the WAL).
   app.addHook("onClose", async () => {

@@ -12,7 +12,7 @@ const promptLine = document.getElementById("prompt-line");
 const ps1El = document.getElementById("ps1");
 const inputEcho = document.getElementById("input-echo");
 export const terminalEl = document.getElementById("terminal");
-export const canvas = document.getElementById("game-canvas");
+export const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game-canvas"));
 export const ctx = canvas.getContext("2d");
 
 const MAX_LINES = 500;
@@ -188,6 +188,7 @@ export function clearCanvas() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 // Canvas text follows READABLE (no glow) and CONTRAST (high-contrast inks).
+/** @param {CanvasTextAlign} [align] */
 export function canvasText(text, x, y, size, color, align = "left") {
   const ink = canvasInk(color);
   ctx.save();

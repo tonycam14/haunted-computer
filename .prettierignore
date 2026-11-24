@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build-artifacts/
+coverage/
+test-results/
+playwright-report/
+package-lock.json
+game/
+web-shell/game/
+# Authored content keeps its hand formatting (one creature or line per row).
+content/

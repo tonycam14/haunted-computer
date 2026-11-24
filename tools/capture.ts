@@ -9,7 +9,7 @@
  *
  * This is a submission/dev tool, not part of the shipped game.
  */
-import { chromium, type Page } from "playwright";
+import { chromium, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";

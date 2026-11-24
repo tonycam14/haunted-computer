@@ -362,3 +362,25 @@ describe("shutdown", () => {
     expect(existsSync(join(dir, "haunted-lab.sqlite-wal"))).toBe(false);
   });
 });
+
+describe("rate limit", () => {
+  it("counts API calls only, so loading the page and its scripts never locks the player out", async () => {
+    const b = await boot();
+    for (let i = 0; i < 260; i++) {
+      const res = await b.app.inject({ method: "GET", url: i % 2 ? "/" : "/core.js", headers: { host: "127.0.0.1" } });
+      expect(res.statusCode).not.toBe(429);
+    }
+    const api = await b.app.inject({ method: "GET", url: "/api/profile", headers: { host: "127.0.0.1", "x-session-token": b.sessionToken } });
+    expect(api.statusCode).toBe(200);
+  });
+
+  it("still limits API calls, including encoded /api paths", async () => {
+    const b = await boot();
+    const codes = new Set<number>();
+    for (let i = 0; i < 245; i++) {
+      const url = i % 2 ? "/%61pi/profile" : "/api/profile";
+      codes.add((await b.app.inject({ method: "GET", url, headers: { host: "127.0.0.1", "x-session-token": b.sessionToken } })).statusCode);
+    }
+    expect(codes.has(429)).toBe(true);
+  });
+});

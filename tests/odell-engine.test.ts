@@ -41,7 +41,7 @@ describe("Something Below - content follows the published Odell Lake table", () 
       for (const [cr, expected] of Object.entries(matchups)) {
         const s = fresh(1, sp);
         s.current = { id: cr, ...content.creatures[cr] };
-        const row = content.matrix[sp][cr];
+        const row: Record<string, number | "end"> = content.matrix[sp][cr];
         const chosen = O.bestAction(s);
         const val = (a: string) => (row[a] === "end" ? -100 : row[a]);
         expect(val(chosen), `${sp} vs ${cr} picked ${chosen}`).toBe(val(expected));
@@ -195,7 +195,7 @@ describe("win and loss", () => {
     let guard = 0;
     while (s.status === "playing" && guard++ < 50) {
       // deliberately pick a non-fatal but negative action to only feed the lurker
-      const row = content.matrix.chub[s.current.id];
+      const row: Record<string, number | "end"> = content.matrix.chub[s.current.id];
       const neg = O.ACTIONS.find((a: string) => typeof row[a] === "number" && row[a] < 0);
       if (!neg) { O.choose(s, O.bestAction(s)); continue; }  // skip no-negative matchups safely
       O.choose(s, neg);

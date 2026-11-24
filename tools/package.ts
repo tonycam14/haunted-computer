@@ -9,7 +9,8 @@
  *  1. Download the OFFICIAL standalone Node.js for the same version as the build
  *     machine (Homebrew/distro builds link to system libraries and would not run on
  *     a clean machine) and verify it against nodejs.org's SHASUMS256.txt.
- *  2. Stage the compiled server, content, web shell and package files.
+ *  2. Rebuild dist/ from source (so no stale or orphaned output ships), then
+ *     stage the compiled server, content, web shell and package files.
  *  3. Install production dependencies with that official Node/npm, so native
  *     binaries match the bundled runtime exactly.
  *  4. Write the launcher, a dependency/license manifest and a README.
@@ -95,7 +96,13 @@ function licenseManifest(nodeModules: string) {
 
 async function main() {
   if (!SUPPORTED.has(target)) fail(`unsupported target ${target}. Supported: ${[...SUPPORTED].join(", ")}`);
-  if (!existsSync(join(root, "dist", "server", "index.js"))) fail("run `npm run build:server` first");
+  // Always ship a fresh compile: a stale dist/ can hold files whose source is gone.
+  log("rebuilding dist/ from source");
+  rmSync(join(root, "dist"), { recursive: true, force: true });
+  execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(root, "tsconfig.json")], {
+    cwd: root, stdio: "inherit",
+  });
+  if (!existsSync(join(root, "dist", "server", "index.js"))) fail("build:server produced no dist/server/index.js");
 
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(stage, { recursive: true });
@@ -128,13 +135,17 @@ async function main() {
   }
   cpSync(join(nodeDir, "LICENSE"), join(runtimeDir, "NODE-LICENSE"));
 
-  // Launchers stay in the foreground, print the URL and support Ctrl+C.
+  // Launchers stay in the foreground, print the URL and support Ctrl+C. They
+  // clear developer/test switches (HAUNTED_LAB_E2E, a custom data dir or port)
+  // so a player's shell environment cannot turn on test-only behavior.
+  const devVars = ["HAUNTED_LAB_E2E", "HAUNTED_LAB_DATA_DIR", "HAUNTED_LAB_PORT", "HAUNTED_LAB_HOST", "HAUNTED_LAB_NO_BROWSER"];
   if (platform === "win") {
     writeFileSync(join(stage, "Start Haunted Lab.cmd"),
-      '@echo off\r\ncd /d "%~dp0"\r\n"%~dp0runtime\\node.exe" "%~dp0dist\\server\\index.js"\r\npause\r\n');
+      '@echo off\r\nsetlocal\r\n' + devVars.map((v) => `set "${v}="\r\n`).join("") +
+      'cd /d "%~dp0"\r\n"%~dp0runtime\\node.exe" "%~dp0dist\\server\\index.js"\r\npause\r\n');
   } else {
     const sh = join(stage, "Start Haunted Lab.command");
-    writeFileSync(sh, '#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nexec "./runtime/node" "./dist/server/index.js"\n');
+    writeFileSync(sh, `#!/bin/sh\nunset ${devVars.join(" ")}\ncd "$(dirname "$0")" || exit 1\nexec "./runtime/node" "./dist/server/index.js"\n`);
     chmodSync(sh, 0o755);
   }
 

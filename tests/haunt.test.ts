@@ -84,7 +84,7 @@ describe("scare selection - acceptance A07", () => {
   it("only offers behind_monitor at max haunt", () => {
     const low = createHauntProfile();
     const picksLow = new Set<string>();
-    for (let i = 0; i < 50; i++) picksLow.add(selectScare(catalog, createHauntProfile(), ctx({ eventSeed: i })).scareId);
+    for (let i = 0; i < 50; i++) picksLow.add(selectScare(catalog, low, ctx({ eventSeed: i })).scareId);
     expect(picksLow.has("behind_monitor")).toBe(false);
 
     const high = createHauntProfile();

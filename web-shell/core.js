@@ -27,13 +27,17 @@ function deadline(ms, signal) {
 // server restarted). It is not "offline", so callers can tell the player.
 export const isSessionEnded = (err) => !!err && err.sessionEnded === true;
 
+/**
+ * @param {string} path
+ * @param {RequestInit & { timeoutMs?: number }} [options]
+ */
 export async function api(path, options = {}) {
   const { timeoutMs = API_TIMEOUT_MS, signal, ...rest } = options;
   const headers = { "Content-Type": "application/json", ...(rest.headers || {}) };
   if (session.token) headers["x-session-token"] = session.token;
   const res = await fetch(path, { ...rest, headers, signal: deadline(timeoutMs, signal) });
   if (!res.ok) {
-    const err = new Error(`${path} -> ${res.status}`);
+    const err = /** @type {Error & { status?: number, sessionEnded?: boolean, body?: unknown }} */ (new Error(`${path} -> ${res.status}`));
     err.status = res.status;
     if (res.status === 401) { err.sessionEnded = true; session.ended = true; }
     try { err.body = await res.json(); } catch { /* ignore */ }

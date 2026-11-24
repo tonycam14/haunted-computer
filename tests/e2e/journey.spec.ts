@@ -1,140 +1,237 @@
 import { test, expect, type Page } from "@playwright/test";
 
 // Full keyboard journeys through the real UI on Chromium, WebKit (Safari engine)
-// and Firefox. Everything is driven by dispatched keystrokes - no clicking - which
-// mirrors how a player actually uses HOLLOW II.
+// and Firefox. Everything is driven by real keystrokes (page.keyboard) - no
+// clicking - which mirrors how a player uses HOLLOW II.
+//
+// Determinism: every typed line waits until the terminal is accepting input
+// (prompt shown, input buffer empty), and the typed text is checked in the echo
+// before Enter, so no keystroke can be dropped silently. Assertions wait on
+// visible state instead of fixed sleeps.
 
-async function boot(page: Page) {
-  const { token } = await (await page.request.get("/api/test/token")).json();
-  await page.goto(`/#token=${token}`);
-  await page.locator("#screen").focus();
-  // Skip the boot intro and wait for the shell prompt. The cold open is a series
-  // of skippable holds and typewriter lines, so one keypress only cancels the
-  // current step - keep pressing until the prompt (or the onboarding question)
-  // appears.
-  // Use a non-printing key: it pulses the cold open's "press any key" skip but is
-  // ignored by readLine, so the final press can't dirty the onboarding input.
-  await expect.poll(
-    async () => {
-      await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true })));
-      return page.evaluate(() => document.getElementById("prompt-line")!.style.display);
-    },
-    { timeout: 20_000, intervals: [150] },
-  ).not.toBe("none");
-  // Onboarding may run on the very first boot of a fresh data dir.
-  await maybeOnboard(page);
-  // Wait until the shell is actually ready to take a command: the prompt is shown,
-  // ps1 is the shell prompt (not an onboarding/guided-intro question), and no
-  // keystrokes are buffered. This closes a race where a command is typed while the
-  // async boot -> onboarding -> guided-intro chain is still settling.
-  await expect.poll(
-    () =>
-      page.evaluate(() => {
-        const shown = document.getElementById("prompt-line")!.style.display !== "none";
-        const ps1 = document.getElementById("ps1")!.textContent || "";
-        const buf = document.getElementById("input-echo")!.textContent || "";
-        return shown && ps1.trim().startsWith("HOLLOW:\\>") && buf === "";
-      }),
-    { timeout: 20_000, intervals: [100] },
-  ).toBe(true);
+const SETTINGS_KEY = "hollow2.settings.v1";
+// A returning, onboarded player with reduced motion (short cold open, static
+// scares) and sound off. Seeded only if absent, so a reload keeps changes.
+const RETURNING = { onboarded: true, reducedMotion: true, muted: true };
+
+async function token(page: Page): Promise<string> {
+  const res = await page.request.get("/api/test/token");
+  expect(res.status(), `test token route: ${await res.text()}`).toBe(200);
+  return (await res.json()).token;
 }
 
-async function maybeOnboard(page: Page) {
-  const ps1 = await page.evaluate(() => document.getElementById("ps1")!.textContent || "");
-  if (ps1.includes("Mode?")) {
-    // Answers in order: mode, intensity, reduced-motion, readable, volume.
-    for (const answer of ["o", "mild", "n", "n", "6"]) await type(page, answer);
-  }
+const prompt = (page: Page) => page.locator("#prompt-line");
+const echo = (page: Page) => page.locator("#input-echo");
+const ps1 = (page: Page) => page.locator("#ps1");
+const output = (page: Page) => page.locator("#output");
+const canvas = (page: Page) => page.locator("#game-canvas");
+const gameStatus = (page: Page) => page.locator("#game-status");
+
+/** Waits until a typed line would be accepted: prompt shown, nothing buffered. */
+async function ready(page: Page) {
+  await expect(prompt(page)).toBeVisible();
+  await expect(echo(page)).toHaveText("");
 }
 
-async function key(page: Page, k: string) {
-  await page.evaluate((kk) => document.dispatchEvent(new KeyboardEvent("keydown", { key: kk, bubbles: true })), k);
-  await page.waitForTimeout(20);
-}
 async function type(page: Page, line: string) {
-  for (const ch of line) await key(page, ch);
-  await key(page, "Enter");
-  await page.waitForTimeout(120);
+  await ready(page);
+  await page.keyboard.type(line);
+  await expect(echo(page)).toHaveText(line);
+  await page.keyboard.press("Enter");
 }
-const out = (page: Page) => page.evaluate(() => document.getElementById("output")!.innerText);
-const canvasShown = (page: Page) => page.evaluate(() => !document.getElementById("game-canvas")!.classList.contains("hidden"));
+
+async function boot(page: Page, { seed = RETURNING as Record<string, unknown> | null } = {}) {
+  if (seed) {
+    await page.addInitScript(([key, value]) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, value);
+    }, [SETTINGS_KEY, JSON.stringify(seed)] as const);
+  }
+  await page.goto(`/#token=${await token(page)}`);
+  // The cold open honors "press any key". Shift skips it without typing anything.
+  await expect.poll(async () => {
+    if (await prompt(page).isVisible()) return true;
+    await page.keyboard.press("Shift");
+    return false;
+  }, { timeout: 20_000, intervals: [200] }).toBe(true);
+}
+
+/** Boot to the shell prompt (HOLLOW:\>) for an onboarded player. */
+async function bootToShell(page: Page) {
+  await boot(page);
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
+  await ready(page);
+}
+
+async function profile(page: Page) {
+  const res = await page.request.get("/api/profile", { headers: { "x-session-token": await token(page) } });
+  expect(res.ok()).toBe(true);
+  return res.json();
+}
 
 test("boots to a usable prompt with no console errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
-  await boot(page);
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await bootToShell(page);
   await type(page, "help");
-  expect(await out(page)).toContain("accessible step mode");
+  await expect(output(page)).toContainText("accessible step mode");
   // The bootstrap token must be scrubbed from the visible URL.
   expect(page.url()).not.toContain("token=");
   expect(errors.join("\n")).toBe("");
 });
 
-test("Number Crunch: launches on canvas, pauses, quits back to the lab", async ({ page }) => {
-  await boot(page);
-  await type(page, "play 1");
-  await page.waitForTimeout(700);
-  expect(await canvasShown(page)).toBe(true);
-  await key(page, "Escape");          // pause
-  await page.waitForTimeout(100);
-  await key(page, "q");               // quit from pause
-  await page.waitForTimeout(300);
-  expect(await canvasShown(page)).toBe(false);
-  expect(await out(page)).toMatch(/ejected|Progress saved/);
+test("first boot: onboarding asks five questions, then the guided intro takes HELP", async ({ page }) => {
+  await boot(page, { seed: { reducedMotion: true, muted: true } });
+  await expect(ps1(page)).toContainText("Mode?");
+  // Mode, scare intensity, reduced motion, readable text, volume.
+  for (const answer of ["o", "mild", "y", "n", "0"]) await type(page, answer);
+  await expect(output(page)).toContainText("Saved.");
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
+  await type(page, "help");
+  await expect(output(page)).toContainText("accessible step mode");
+  const saved = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || "{}"), SETTINGS_KEY);
+  expect(saved).toMatchObject({ onboarded: true, intensity: "mild" });
 });
 
-test("Missing Directory: solvable by typing, hazard warns before it bites", async ({ page }) => {
-  await boot(page);
+test("Number Crunch: launches on canvas, pauses, quits back to the lab", async ({ page }) => {
+  await bootToShell(page);
+  await type(page, "play 1");
+  await expect(canvas(page)).toBeVisible();
+  await expect(gameStatus(page)).toContainText("hearts left");
+  await page.keyboard.press("Escape");
+  await expect(gameStatus(page)).toContainText("Paused");
+  await page.keyboard.press("q");
+  await expect(canvas(page)).toBeHidden();
+  await expect(output(page)).toContainText(/ejected|Progress saved/);
+});
+
+test("Missing Directory: solvable by typing, including the code as the clue shows it", async ({ page }) => {
+  await bootToShell(page);
   await type(page, "play 2");
-  await page.waitForTimeout(400);
   for (const cmd of ["read note.txt", "take lamp", "cd /archive", "use lamp on index",
-    "cd /boot", "use 314 on record", "cd /", "use sector on boot"]) {
+    "cd /boot", "use 3 1 4 on record", "cd /", "use sector on boot"]) {
     await type(page, cmd);
   }
-  expect(await out(page)).toContain("The disk is whole again");
+  await expect(output(page)).toContainText("The disk is whole again");
+  await expect(output(page)).toContainText("DISK COMPLETE");
+});
+
+test("Missing Directory: a hazard warns first, and only an immediate repeat bites", async ({ page }) => {
+  await bootToShell(page);
+  await type(page, "play 2");
+  await type(page, "cd /archive");
+  await type(page, "read corrupt.dat");
+  await expect(output(page)).toContainText("WARNING");
+  await type(page, "status");                     // any other command disarms the warning
+  await expect(output(page)).toContainText("Integrity 3/3");
+  await type(page, "read corrupt.dat");           // warns again, still no cost
+  await type(page, "status");
+  await expect(output(page)).not.toContainText("Integrity 2/3");
+  await type(page, "read corrupt.dat");
+  await type(page, "read corrupt.dat");           // the immediate repeat costs one
+  await expect(output(page)).toContainText("Integrity 2/3");
+  await page.keyboard.press("Escape");            // leave the disk
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
 });
 
 test("Missing Directory: invalid grammar never costs integrity", async ({ page }) => {
-  await boot(page);
+  await bootToShell(page);
   await type(page, "play 2");
-  await page.waitForTimeout(400);
   for (const junk of ["rm -rf /", "sudo reboot", "wibble", "exec /bin/sh"]) await type(page, junk);
   await type(page, "status");
-  expect(await out(page)).toContain("Integrity 3/3");
-  await key(page, "Escape"); // leave the disk
+  await expect(output(page)).toContainText("Integrity 3/3");
+  await page.keyboard.press("Escape");
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
 });
 
 test("Crypt Runner: renders a crypt and collects a candle", async ({ page }) => {
-  await boot(page);
+  await bootToShell(page);
   await type(page, "play 3");
-  await page.waitForTimeout(700);
-  expect(await canvasShown(page)).toBe(true);
-  for (let i = 0; i < 10; i++) await key(page, "ArrowRight");
-  await page.waitForTimeout(300);
-  await key(page, "Escape");
-  await key(page, "q");
+  await expect(canvas(page)).toBeVisible();
+  await expect(gameStatus(page)).toContainText("Candles 0 of");
+  // Map 1 spawns at the left of the top row; its first candle is nine steps right.
+  for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowRight");
+  await expect(gameStatus(page)).toContainText("Candles 1 of");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("q");
+  await expect(canvas(page)).toBeHidden();
+});
+
+test("Something Below (disk 4): the menu box moves by keyboard, pauses and quits", async ({ page }) => {
+  await bootToShell(page);
+  await type(page, "play 4");
+  await expect(canvas(page)).toBeVisible();
+  await expect(gameStatus(page)).toContainText("Eat selected.", { timeout: 15_000 });
+  await page.keyboard.press("ArrowRight");
+  await expect(gameStatus(page)).toContainText("Chase away selected.");
+  await page.keyboard.press("ArrowDown");
+  await expect(gameStatus(page)).toContainText("escape selected.");
+  await page.keyboard.press("Escape");
+  await expect(gameStatus(page)).toContainText("Paused");
+  await page.keyboard.press("q");
+  await expect(canvas(page)).toBeHidden();
+  await expect(output(page)).toContainText(/ejected|Progress saved/);
+});
+
+test("a failed run plays exactly one scare, Esc reaches the aftermath, haunt rises by one", async ({ page }) => {
+  await bootToShell(page);
+  const before = (await profile(page)).hauntLevel as number;
+  await type(page, "play 2");
+  await type(page, "cd /archive");
+  for (let i = 0; i < 3; i++) {                   // three bites of the corrupted file
+    await type(page, "read corrupt.dat");
+    await type(page, "read corrupt.dat");
+  }
+  const scare = page.locator("#scare");
+  await expect(scare).toBeVisible();
+  await page.waitForTimeout(500);                 // skips are ignored for the first 400 ms
+  await page.keyboard.press("Escape");
+  await expect(scare).toBeHidden();
+  await expect(output(page)).toContainText("RETRY to try again");
+  const after = (await profile(page)).hauntLevel as number;
+  expect(after).toBe(Math.min(5, before + 1));
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
 });
 
 test("Step mode: fully playable with typed commands and text descriptions", async ({ page }) => {
-  await boot(page);
+  await bootToShell(page);
   await type(page, "step 1");
-  expect(await out(page)).toMatch(/You are at column \d, row \d/);
+  await expect(output(page)).toContainText(/You are at column \d, row \d/);
   await type(page, "look");
-  expect(await out(page)).toContain("Costume power");
+  await expect(output(page)).toContainText("Costume power");
   await type(page, "map");
-  expect(await out(page)).toContain("@ = you");
-  expect(await canvasShown(page)).toBe(false); // never touches the canvas
+  await expect(output(page)).toContainText("@ = you");
+  await expect(canvas(page)).toBeHidden();       // never touches the canvas
   await type(page, "exit");
+  await expect(ps1(page)).toHaveText("HOLLOW:\\>");
 });
 
-test("settings: intensity, motion, sound and costume persist via commands", async ({ page }) => {
-  await boot(page);
+test("settings: intensity, costume and sound persist across a reload", async ({ page }) => {
+  await bootToShell(page);
   await type(page, "intensity off");
   await type(page, "costume mummy");
   await type(page, "sound off");
+  // A reload loses the in-memory session, so come back through a fresh link.
+  await page.goto(`/?again=1#token=${await token(page)}`);
+  await expect.poll(async () => {
+    if (await prompt(page).isVisible()) return true;
+    await page.keyboard.press("Shift");
+    return false;
+  }, { timeout: 20_000, intervals: [200] }).toBe(true);
   await type(page, "status");
-  const text = await out(page);
-  expect(text).toContain("Intensity OFF");
-  expect(text).toContain("COSTUME MUMMY");
-  expect(text).toContain("MUTED");
+  await expect(output(page)).toContainText("Intensity OFF");
+  await expect(output(page)).toContainText("COSTUME MUMMY");
+  await expect(output(page)).toContainText("MUTED");
+});
+
+test("a plain reload says the session ended instead of 'backend offline'", async ({ page }) => {
+  await bootToShell(page);
+  await page.reload();
+  await expect.poll(async () => {
+    if (await prompt(page).isVisible()) return true;
+    await page.keyboard.press("Shift");
+    return false;
+  }, { timeout: 20_000, intervals: [200] }).toBe(true);
+  await expect(output(page)).toContainText("This session has ended");
+  await expect(output(page)).not.toContainText("backend offline");
 });

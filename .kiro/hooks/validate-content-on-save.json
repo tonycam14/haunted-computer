@@ -4,13 +4,13 @@
     {
       "name": "Validate content on save",
       "trigger": "PostFileSave",
-      "description": "Re-runs schema, crypt reachability, and board checks whenever shipped content JSON changes.",
-      "matcher": "content/.*\\.json$",
+      "description": "Re-runs schema, crypt reachability and soft-lock, and board checks whenever shipped content JSON or its schema changes.",
+      "matcher": "(content/.*\\.json|server/content/schemas\\.ts)$",
       "action": {
         "type": "command",
-        "command": "npm run validate:content",
-        "timeout": 90
-      }
+        "command": "npm run validate:content"
+      },
+      "timeout": 90
     }
   ]
 }

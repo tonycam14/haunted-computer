@@ -27,7 +27,8 @@
              echo are not, so keystrokes are never announced one by one. -->
         <div id="terminal">
           <div id="output" role="log" aria-live="polite"></div>
-          <div id="prompt-line" class="prompt-line">
+          <!-- Hidden until the shell first asks for input (term.js readLine). -->
+          <div id="prompt-line" class="prompt-line" style="display: none">
             <span id="ps1" class="ps1">HOLLOW:\&gt;</span>
             <span id="input-echo" class="input-echo"></span><span id="cursor" class="cursor">█</span>
           </div>

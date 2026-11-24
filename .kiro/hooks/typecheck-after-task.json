@@ -7,9 +7,9 @@
       "description": "Compiles the server and runs all tests after a spec task completes.",
       "action": {
         "type": "command",
-        "command": "npm run build:server && npx vitest run",
-        "timeout": 180
-      }
+        "command": "npm run build:server && npx vitest run"
+      },
+      "timeout": 180
     }
   ]
 }

@@ -1,0 +1,20 @@
+{
+  // Type-checks the browser client (plain ES modules in web-shell/) without
+  // emitting anything. Root-absolute imports ("/core.js") map to web-shell/.
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "types": [],
+    "baseUrl": ".",
+    "paths": { "/*": ["./web-shell/*"] }
+  },
+  "include": ["web-shell/**/*.js"],
+  "exclude": ["web-shell/game/**"]
+}

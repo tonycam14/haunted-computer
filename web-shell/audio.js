@@ -7,7 +7,7 @@ let ac = null, master = null, hum = null;
 
 export function initAudio() {
   if (ac) { if (ac.state === "suspended") ac.resume(); return; }
-  const AC = window.AudioContext || window.webkitAudioContext;
+  const AC = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;   // older Safari
   if (!AC) return;
   ac = new AC();
   master = ac.createGain();

@@ -16,13 +16,15 @@ const gameDir = join(__dirname, "..", "game");
 function main() {
   const presets = join(gameDir, "export_presets.cfg");
   if (!existsSync(presets)) {
-    console.error(
-      "build:game: no export_presets.cfg yet.\n" +
-        "Create a 'Web' preset in the Godot editor (Project > Export) and install\n" +
-        "the matching export templates, then run:\n" +
+    // The browser arcade does not need the Godot build, so this is a skip, not a
+    // failure: `npm run build` must succeed on a machine without Godot.
+    console.log(
+      "build:game: skipped (no game/export_presets.cfg). The web arcade does not need it.\n" +
+        "To build the Godot lab: create a 'Web' preset in the Godot editor (Project > Export),\n" +
+        "install the matching export templates, then run:\n" +
         `  godot --headless --path "${gameDir}" --export-release "Web" ../web-shell/game/index.html`,
     );
-    process.exit(1);
+    return;
   }
   console.log("build:game: export_presets.cfg present. Run the Godot export command above.");
 }
