@@ -287,3 +287,32 @@ test("a plain reload says the session ended instead of 'backend offline'", async
   await expect(output(page)).toContainText("This session has ended");
   await expect(output(page)).not.toContainText("backend offline");
 });
+
+// The monitor must fit the window and the terminal must read like a terminal:
+// text from the top, prompt inside the screen and above the brand plate, the
+// game canvas inside the screen. Short windows matter most (Safari used to size
+// the screen from an unclamped height and push the prompt off the bottom).
+for (const [w, h] of [[1024, 672], [1280, 560], [800, 600]]) {
+  test(`layout fits a ${w}x${h} window: text from the top, prompt and canvas inside the screen`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await bootToShell(page);
+    const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+    const [bezel, screen, prompt, brand] = await Promise.all(["#bezel", "#screen", "#prompt-line", "#brand"].map(box));
+    const firstLine = await box("#output > div:first-child");
+    expect(bezel.y).toBeGreaterThanOrEqual(0);
+    expect(bezel.y + bezel.height).toBeLessThanOrEqual(h + 0.5);
+    expect(screen.y).toBeGreaterThanOrEqual(bezel.y);
+    expect(screen.y + screen.height).toBeLessThanOrEqual(bezel.y + bezel.height + 0.5);
+    expect(prompt.y + prompt.height).toBeLessThanOrEqual(screen.y + screen.height + 0.5);
+    expect(prompt.y + prompt.height).toBeLessThanOrEqual(brand.y + 0.5);
+    expect(firstLine.y - screen.y).toBeLessThan(screen.height * 0.15);   // starts near the top
+    await type(page, "play 1");
+    await expect(canvas(page)).toBeVisible();
+    const c = await box("#game-canvas");
+    expect(c.y).toBeGreaterThanOrEqual(screen.y - 0.5);
+    expect(c.y + c.height).toBeLessThanOrEqual(screen.y + screen.height + 0.5);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("q");
+    await expect(canvas(page)).toBeHidden();
+  });
+}

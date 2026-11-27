@@ -38,9 +38,15 @@ body {
 /* ---------- The beige monitor shell ---------- */
 #bezel {
   position: relative;
-  width: min(96vw, 1100px);
+  /* The 4:3 monitor is sized from BOTH window dimensions, so it always fits
+     (the body's 2vmin padding leaves 100vh - 4vmin of height). Do not go back
+     to max-height + aspect-ratio: Safari clamps the bezel but sizes its
+     children from the unclamped height, so the screen ran off the bottom. */
+  width: min(96vw, 1100px, calc((100vh - 4vmin) * 4 / 3));
   aspect-ratio: 4 / 3;
-  max-height: 96vh;
+  /* The screen fills whatever height the bezel really has (no height: 100%). */
+  display: flex;
+  flex-direction: column;
   padding: 3.2vmin 3.2vmin 6.5vmin;
   border-radius: 2.4vmin;
   background:
@@ -94,7 +100,8 @@ body {
 #screen {
   position: relative;
   width: 100%;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   border-radius: 3vmin / 4vmin;   /* gentle CRT curvature */
   background:
     radial-gradient(ellipse at 50% 50%, #06180d 0%, var(--screen-bg) 70%, #020a05 100%);
@@ -107,15 +114,16 @@ body {
 }
 
 /* text + canvas container.
-   A flex column that keeps the prompt pinned to the bottom and scrolls the
-   backlog above it. Generous bottom padding keeps the newest line clear of the
-   CRT curvature and the bezel's brand plate. Clips to the screen's rounded edge. */
+   Works like a real terminal: text starts at the top and the prompt follows the
+   last line. Once the backlog fills the screen it scrolls, and the prompt stays
+   on the bottom row. Bottom padding keeps the newest line clear of the CRT
+   curvature. Clips to the screen's rounded edge. */
 #terminal {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;   /* content sits at the bottom, grows upward */
+  justify-content: flex-start;
   padding: 3.4vmin 3.8vmin 4.2vmin;
   border-radius: inherit;      /* match the screen so text never enters the corner */
   font-size: clamp(11px, 1.9vmin, 20px);
@@ -128,11 +136,13 @@ body {
   text-shadow: 0 0 calc(3px * var(--glow)) rgba(109, 255, 160, var(--glow));
 }
 
-/* The scrolling backlog. It takes the available height and scrolls internally,
-   so the prompt below it is always visible and never runs off the screen. */
+/* The scrolling backlog. It is only as tall as its text until the screen is
+   full, then it shrinks to the space left and scrolls internally, so the
+   prompt below it is always visible and never runs off the screen. */
 #output {
   color: var(--phosphor);
   white-space: pre-wrap;
+  flex: 0 1 auto;
   overflow-y: auto;
   min-height: 0;               /* lets the flex child actually shrink + scroll */
   scrollbar-width: none;       /* hide the scrollbar; this is a CRT, not a browser */
