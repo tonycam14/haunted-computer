@@ -306,6 +306,9 @@ export class Repo {
                last_full_scare_at = 0, consecutive_failures = 0, witnessed = '[]', updated_at = ? WHERE id = 1`,
           )
           .run(now);
+        // scores.run_id cascades on delete: detach the scores first, or deleting
+        // the runs below would silently take every score with them.
+        if (!scope.scores) this.db.exec("UPDATE scores SET run_id = NULL");
         this.db.exec("DELETE FROM events");
         this.db.exec("DELETE FROM flavor_events");
         this.db.exec("DELETE FROM snapshots");

@@ -117,6 +117,16 @@ describe("persistence - reset scopes (A18)", () => {
     // Scores preserved.
     expect(repo.topScores("number-crunch")[0].score).toBe(999);
   });
+
+  it("story reset keeps scores that belong to a run (the runs are deleted, the scores are not)", () => {
+    repo.createRun({ id: "run-with-score", gameId: "crypt-runner", contentVersion: 1, seed: 1 });
+    repo.addScore({ runId: "run-with-score", gameId: "crypt-runner", score: 321 });
+    repo.resetProfile({ story: true, scores: false });
+    expect(repo.getRun("run-with-score")).toBeUndefined();
+    expect(repo.topScores("crypt-runner").map((s) => s.score)).toContain(321);
+    repo.resetProfile({ story: true, scores: true });
+    expect(repo.topScores("crypt-runner")).toEqual([]);
+  });
 });
 
 describe("persistence - migration 3 (events.result_json)", () => {
