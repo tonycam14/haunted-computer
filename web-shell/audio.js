@@ -1,7 +1,7 @@
 // Synthesized sound for HOLLOW II (WebAudio, no asset files).
 // Audio can only start after a user gesture, so init() is called on the first
 // keypress. Stingers are capped well below full scale and never spike.
-import { settings } from "/core.js";
+import { settings } from "./core.js";
 
 let ac = null, master = null, hum = null;
 

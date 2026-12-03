@@ -11,12 +11,12 @@
 // It is skippable (any key advances; ESC aborts). It does not touch saved
 // progress: it uses a throwaway in-memory state and never commits runs.
 // ============================================================================
-import { sleep } from "/core.js";
-import { print, typeLine, clearScreen, showPrompt, showCanvas, canvas, ctx, canvasText, clearCanvas, input } from "/term.js";
-import { initAudio, sfx } from "/audio.js";
-import { playScareById, isScareActive, handleScareKey } from "/scare.js";
-import { applyHaunt } from "/experience.js";
-import { SPRITES, drawSprite, drawTextTile } from "/sprites.js";
+import { sleep } from "./core.js";
+import { print, typeLine, clearScreen, showPrompt, showCanvas, canvas, ctx, canvasText, clearCanvas, input } from "./term.js";
+import { initAudio, sfx } from "./audio.js";
+import { playScareById, isScareActive, handleScareKey } from "./scare.js";
+import { applyHaunt } from "./experience.js";
+import { SPRITES, drawSprite, drawTextTile } from "./sprites.js";
 
 let abort = false;
 let skipBeat = false;

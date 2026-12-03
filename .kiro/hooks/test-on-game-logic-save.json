@@ -5,7 +5,7 @@
       "name": "Run tests when game logic changes",
       "trigger": "PostFileSave",
       "description": "Runs the vitest suite after simulation, engine, rule, schema or test code is saved by the agent.",
-      "matcher": "(server/game/.*\\.ts|server/content/schemas\\.ts|web-shell/.*-engine\\.js|web-shell/game-core\\.js|web-shell/step-mode\\.js|tests/.*\\.test\\.ts)$",
+      "matcher": "(server/game/.*\\.ts|server/content/schemas\\.ts|web-shell/.*-engine\\.js|web-shell/game-core\\.js|web-shell/haunt-core\\.js|web-shell/local-api\\.js|web-shell/step-mode\\.js|tests/.*\\.test\\.ts)$",
       "action": {
         "type": "command",
         "command": "npx vitest run"

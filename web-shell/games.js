@@ -7,21 +7,21 @@
 // and is shown in the aftermath only if it arrives in time.
 import {
   settings, sleep, newRun, adoptRun, saveSnapshot, commitFailure, commitComplete, requestFlavor,
-} from "/core.js";
+} from "./core.js";
 import {
   print, input, showCanvas, clearCanvas, canvasText, ctx, canvas, readLine, showPrompt,
   cancelLine, ESC_SENTINEL, focusLossHooks, announce,
-} from "/term.js";
-import { sfx, applyVolume, duckSilence } from "/audio.js";
-import { playScare } from "/scare.js";
-import { SPRITES, TILES, drawSprite, drawTextTile } from "/sprites.js";
-import { ruleLabel, tileDisplay, tileMatchesRule } from "/game-core.js";
-import * as CE from "/crunch-engine.js";
-import * as CR from "/crypt-engine.js";
-import * as TE from "/terminal-engine.js";
-import * as SM from "/step-mode.js";
-import * as OD from "/odell-engine.js";
-import { createOdellView, MENU_LABELS } from "/odell-view.js";
+} from "./term.js";
+import { sfx, applyVolume, duckSilence } from "./audio.js";
+import { playScare } from "./scare.js";
+import { SPRITES, TILES, drawSprite, drawTextTile } from "./sprites.js";
+import { ruleLabel, tileDisplay, tileMatchesRule } from "./game-core.js";
+import * as CE from "./crunch-engine.js";
+import * as CR from "./crypt-engine.js";
+import * as TE from "./terminal-engine.js";
+import * as SM from "./step-mode.js";
+import * as OD from "./odell-engine.js";
+import { createOdellView, MENU_LABELS } from "./odell-view.js";
 
 // Small canvas text (hints, footers, inactive status) uses the terminal's dim
 // green: 7.8:1 on the screen background, so it stays readable at 9-12 px.

@@ -6,9 +6,9 @@
 // Everything here is presentation only. It never changes game rules, math, or
 // collisions (steering: product.md). It honors reduced motion and high contrast.
 // ============================================================================
-import { settings, sleep } from "/core.js";
-import { print, typeLine, clearScreen, showPrompt } from "/term.js";
-import { initAudio, sfx, startRoomHum } from "/audio.js";
+import { settings, sleep } from "./core.js";
+import { print, typeLine, clearScreen, showPrompt } from "./term.js";
+import { initAudio, sfx, startRoomHum } from "./audio.js";
 
 const bezel = () => document.getElementById("bezel");
 const screen = () => document.getElementById("screen");

@@ -5,7 +5,7 @@
       "name": "Scare safety reminder",
       "trigger": "PostFileSave",
       "description": "Reminds the agent to check scare changes against the safety rules.",
-      "matcher": "(content/scares/.*|server/game/haunt\\.ts|web-shell/scare.*|web-shell/experience\\.js|web-shell/odell-view\\.js)$",
+      "matcher": "(content/scares/.*|server/game/haunt\\.ts|web-shell/haunt-core\\.js|web-shell/scare.*|web-shell/experience\\.js|web-shell/odell-view\\.js)$",
       "action": {
         "type": "agent",
         "prompt": "A scare or haunt file was saved. Check it against the product rules: exactly one scare per failed run, no strobe or flashing faster than 3 per second, no extreme volume spikes, no fake OS errors, Off/Mild/Full intensity and reduced-motion honored, and haunt level never changing math, collisions, or puzzle solutions. Report any violation."

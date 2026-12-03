@@ -17,7 +17,14 @@ the monitor as the haunting escapes it.
 > Built with Kiro. Runs with no account, no cloud, and no internet. Nothing is
 > ever clicked.
 
+**[Play it in your browser](https://tonycam14.github.io/haunted-computer/)**:
+nothing to install, and your progress stays in your browser. See
+[Web version](#web-version) for how it differs from the local app.
+
 ## See it in two minutes
+
+Open the [web version](https://tonycam14.github.io/haunted-computer/), or run it
+locally:
 
 ```bash
 npm install
@@ -142,16 +149,20 @@ web-shell/   browser client
   crunch-engine.js / crypt-engine.js / terminal-engine.js / odell-engine.js /
   step-mode.js      pure rules
   odell-view.js     the animated lake for disk 4
+  local-api.js      the web version's stand-in for the server (answers /api in the page)
+  haunt-core.js     browser copy of the haunt director, used by local-api.js
   scare.js audio.js sprites.js term.js core.js game-core.js
 server/      Fastify loopback API, SQLite (WAL, migrations), haunt director, Bedrock adapter
 content/     versioned game / persona / scare JSON, zod-validated on load
-tools/       doctor, validate-content, package (portable archive), capture
-             (screenshots), render-brand (logo PNGs), build-game (Godot export;
-             skipped without presets)
+tools/       doctor, validate-content, package (portable archive), build-pages
+             (web version), serve-static (preview it), capture (screenshots),
+             render-brand (logo PNGs), build-game (Godot export; skipped
+             without presets)
 tests/       vitest unit/integration + Playwright e2e (chromium/webkit/firefox)
 game/        Godot 4 project (boot scene + GDScript rule mirror)
 assets/      brand/ (logo and icon, SVG sources + PNGs), screenshots/ (README gallery)
 .kiro/       steering files and agent hooks
+.github/     the workflow that tests the code and deploys the web version
 ```
 
 Trust boundaries are deliberate: the backend binds to 127.0.0.1, every API call
@@ -159,15 +170,41 @@ needs a launcher-issued token, the bootstrap token is scrubbed from the URL, and
 a Bedrock key lives only in process memory - never written to disk, logs, or the
 client. Only the backend ever calls Bedrock; offline mode makes zero requests.
 
+## Web version
+
+The [web version](https://tonycam14.github.io/haunted-computer/) is the same
+client with no backend. GitHub Pages only serves static files, so
+`web-shell/local-api.js` answers every `/api` call inside the page, using the
+same rules as the server: one scare per loss, idempotent events, and
+revision-checked saves. Progress is kept in your browser's local storage. A
+parity test sends seeded random sessions to both the real server and
+`local-api.js` and checks that every answer matches.
+
+How it differs from the local app:
+
+- **No Bedrock.** The Caretaker uses its written lines only, and `SETUP` says so.
+- **Saves live in this browser.** Clearing site data, or a private window,
+  starts over. If storage is blocked, progress lasts until the tab closes.
+- **It needs the internet to load.** After that it fetches only its own content
+  files. A Content-Security-Policy limits scripts, styles and connections to
+  the site itself.
+
+`npm run build:pages` writes the site to `pages-dist/` (content validated by the
+server's schemas, every module URL versioned so a deploy never mixes with cached
+files). `.github/workflows/pages.yml` runs the type check, the tests and the
+content check, then deploys on every push to `main`.
+
 ## Checks
 
 ```bash
 npm test                  # unit/integration tests (vitest)
-npm run test:e2e          # builds the server, then Playwright journeys (Chromium, WebKit, Firefox)
+npm run test:e2e          # builds both versions, then Playwright journeys (Chromium, WebKit, Firefox)
 npm run typecheck         # server, tests, and the browser JS (JSDoc-checked)
 npm run validate:content  # strict schemas, cross-references, crypt soft-locks, 1000-seed boards
 npm run build:server      # type-check + compile
 npm run package           # portable archive for this OS/CPU (verified on macOS arm64)
+npm run build:pages       # the web version, into pages-dist/
+npm run preview:pages     # build it and serve it at http://127.0.0.1:4319/haunted-computer/
 npm run doctor            # environment preflight
 npm run capture           # regenerate assets/screenshots/ (needs a built server)
 npm run brand             # re-render the brand PNGs from their SVG sources
@@ -210,7 +247,9 @@ endings, saves/resume, step mode, the Bedrock connection test (classified errors
 and a portable package verified launching on a clean macOS arm64 setup.
 
 Verified in-browser (Chromium): cold open, onboarding, guided intro, DEMO, a loss
-through a scare, the set-piece (confirmed live), haunt decay, settings.
+through a scare, the set-piece (confirmed live), haunt decay, settings. The web
+version's journeys (boot, onboarding, a loss and its scare, resume after a
+reload, reset) run on Chromium, WebKit and Firefox against the built site.
 
 Needs a human: listening tests on the synthesized audio, a real screen-reader
 pass, a live Bedrock call (only mocked here), Windows/macOS-Intel packaging on

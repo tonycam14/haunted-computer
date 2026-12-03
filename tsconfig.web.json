@@ -1,6 +1,7 @@
 {
   // Type-checks the browser client (plain ES modules in web-shell/) without
-  // emitting anything. Root-absolute imports ("/core.js") map to web-shell/.
+  // emitting anything. Imports are relative ("./core.js"), so they also resolve
+  // under the GitHub Pages sub-path.
   "compilerOptions": {
     "target": "ES2023",
     "module": "ESNext",
@@ -11,9 +12,7 @@
     "noEmit": true,
     "strict": false,
     "skipLibCheck": true,
-    "types": [],
-    "baseUrl": ".",
-    "paths": { "/*": ["./web-shell/*"] }
+    "types": []
   },
   "include": ["web-shell/**/*.js"],
   "exclude": ["web-shell/game/**"]

@@ -5,9 +5,9 @@
 // no fake OS errors, no forced fullscreen. Escape/Enter/Space skip to the SAME
 // aftermath state. Quiet mode, Off intensity and reduced motion all use static
 // equivalents with no camera travel.
-import { settings, sleep } from "/core.js";
-import { sfx } from "/audio.js";
-import { behindMonitorSetpiece } from "/experience.js";
+import { settings, sleep } from "./core.js";
+import { sfx } from "./audio.js";
+import { behindMonitorSetpiece } from "./experience.js";
 
 const scareEl = document.getElementById("scare");
 let skipFlag = false;

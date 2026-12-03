@@ -4,16 +4,16 @@
 // ============================================================================
 import {
   session, bootstrapToken, api, settings, saveSettings, applyVisualSettings, sleep,
-  loadResumable, isSessionEnded,
-} from "/core.js";
+  loadResumable, isSessionEnded, RUNTIME,
+} from "./core.js";
 import {
   print, printBlock, typeLine, clearScreen, readLine, showPrompt, showCanvas, screenEl, input,
-} from "/term.js";
-import { initAudio, sfx, applyVolume, previewSound, startRoomHum } from "/audio.js";
-import { COSTUMES } from "/crunch-engine.js";
-import { playNumberCrunch, playMissingDirectory, playCryptRunner, playStepMode, playOdellLake } from "/games.js";
-import { coldOpen, guidedIntro, applyHaunt, tubeCollapse, cinematicHold } from "/experience.js";
-import { runDemo } from "/demo.js";
+} from "./term.js";
+import { initAudio, sfx, applyVolume, previewSound, startRoomHum } from "./audio.js";
+import { COSTUMES } from "./crunch-engine.js";
+import { playNumberCrunch, playMissingDirectory, playCryptRunner, playStepMode, playOdellLake } from "./games.js";
+import { coldOpen, guidedIntro, applyHaunt, tubeCollapse, cinematicHold } from "./experience.js";
+import { runDemo } from "./demo.js";
 
 let profile = { hauntLevel: 0, fragments: [], sealAvailable: false, witnessed: [] };
 const CONTENT = { crypt: null, directory: null, odell: null, persona: null };
@@ -48,7 +48,7 @@ async function bootSequence() {
 // Why the backend is unusable, if it is. Printed after the cold open (which
 // clears the screen) and reused by the "content unavailable" lines.
 let bootNotice = null;
-const unavailable = () => (session.ended ? "this session has ended" : "backend offline");
+const unavailable = () => (RUNTIME === "browser" ? "it did not download" : session.ended ? "this session has ended" : "backend offline");
 
 async function loadAll() {
   try {
@@ -62,9 +62,11 @@ async function loadAll() {
   } catch (e) {
     // The token is never stored, so a reloaded page (or a restarted server)
     // gets 401s. That is a finished session, not an offline backend.
-    bootNotice = isSessionEnded(e)
-      ? ["This session has ended. Restart HOLLOW II from its launcher window (Ctrl+C, then start it again).", "line-amber"]
-      : ["(backend offline - saves and some disks are limited)", "line-dim"];
+    bootNotice = RUNTIME === "browser"
+      ? ["(some disks did not download - check your connection and reload the page)", "line-dim"]
+      : isSessionEnded(e)
+        ? ["This session has ended. Restart HOLLOW II from its launcher window (Ctrl+C, then start it again).", "line-amber"]
+        : ["(backend offline - saves and some disks are limited)", "line-dim"];
   }
 }
 
@@ -78,8 +80,11 @@ async function onboarding() {
   print("This is a horror-themed arcade: dark rooms, ghostly figures, short scares", "line-dim");
   print("after you lose a run. No flashing strobes. You can change anything later.", "line-dim");
   print("");
-  const mode = (await readLine("Mode? [O]ffline arcade (default) or [L]ive Bedrock flavor >")).trim().toLowerCase();
-  if (mode.startsWith("l")) { print("You can finish live setup any time with the SETUP command.", "line-dim"); }
+  // The browser build has no Bedrock, so it does not ask about live mode.
+  if (RUNTIME !== "browser") {
+    const mode = (await readLine("Mode? [O]ffline arcade (default) or [L]ive Bedrock flavor >")).trim().toLowerCase();
+    if (mode.startsWith("l")) { print("You can finish live setup any time with the SETUP command.", "line-dim"); }
+  }
   const inten = (await readLine("Scare intensity? OFF / MILD / FULL (default FULL) >")).trim().toLowerCase();
   if (["off", "mild", "full"].includes(inten)) settings.intensity = inten;
   const mot = (await readLine("Reduced motion (cuts instead of camera moves)? y/N >")).trim().toLowerCase();
@@ -251,7 +256,9 @@ async function ending(kind) {
     print("");
     print("Thank you for playing. The lab is quiet now. Stay a while, or type QUIT to close.", "line-dim");
   } else {
-    print("Your progress is kept. Start HOLLOW II again from its launcher to return.", "line-dim");
+    print(RUNTIME === "browser"
+      ? "Your progress is kept in this browser. Reload the page to return."
+      : "Your progress is kept. Start HOLLOW II again from its launcher to return.", "line-dim");
     await readLine("Press ENTER to power down >");
     await tubeCollapse();
     input.keyHandler = () => {};
@@ -267,6 +274,11 @@ function powerDown() {
 
 // ---------- optional live setup ----------
 async function setupFlow() {
+  if (RUNTIME === "browser") {
+    print("Live Bedrock flavor is only in the downloadable version.", "line-dim");
+    print("This web version has no AI and no account, and it contacts no other server.", "line-dim");
+    return;
+  }
   print("Optional Bedrock flavor. Offline play needs none of this.", "line-dim");
   print("A connection test sends one small, potentially billable request.", "line-dim");
   const region = (await readLine("AWS region >")).trim();

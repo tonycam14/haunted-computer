@@ -1,5 +1,14 @@
 // Shared client core: session token, API calls, settings, run persistence.
 // Settings are NON-SECRET preferences only. API keys never touch browser storage.
+import { createLocalApi } from "./local-api.js";
+
+// "server": the local app, talking to its loopback backend (the default).
+// "browser": the GitHub Pages build (tools/build-pages.ts adds the meta tag).
+// There is no backend there, so local-api.js answers every /api call in the page
+// and progress lives in this browser's storage.
+const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") ?? "";
+export const RUNTIME = meta("hollow-runtime") === "browser" ? "browser" : "server";
+const BUILD_ID = meta("hollow-build");
 
 // `ended` turns true on the first 401: the token is gone and will not come back.
 export const session = { token: null, mode: "offline", dataDir: "(unknown)", ended: false };
@@ -32,6 +41,7 @@ export const isSessionEnded = (err) => !!err && err.sessionEnded === true;
  * @param {RequestInit & { timeoutMs?: number }} [options]
  */
 export async function api(path, options = {}) {
+  if (RUNTIME === "browser") return localCall(path, options);
   const { timeoutMs = API_TIMEOUT_MS, signal, ...rest } = options;
   const headers = { "Content-Type": "application/json", ...(rest.headers || {}) };
   if (session.token) headers["x-session-token"] = session.token;
@@ -44,6 +54,31 @@ export async function api(path, options = {}) {
     throw err;
   }
   return res.json();
+}
+
+// ---------- browser build: the API answered in the page ----------
+let localApi = null;
+function browserStorage() {
+  try { return window.localStorage; } catch { return null; }   // blocked storage throws on access
+}
+// Content files sit next to this module. The build id busts GitHub Pages' cache.
+async function fetchContent(id) {
+  const url = new URL(`content/${id}.json`, import.meta.url);
+  if (BUILD_ID) url.searchParams.set("v", BUILD_ID);
+  const res = await fetch(url, { signal: deadline(15_000, undefined) });
+  if (!res.ok) throw new Error(`content ${id} -> ${res.status}`);
+  return res.json();
+}
+async function localCall(path, options) {
+  localApi ??= createLocalApi({ storage: browserStorage(), loadContent: fetchContent });
+  const res = await localApi.request(options.method || "GET", path, options.body);
+  if (res.status >= 400) {
+    const err = /** @type {Error & { status?: number, body?: unknown }} */ (new Error(`${path} -> ${res.status}`));
+    err.status = res.status;
+    err.body = res.body;
+    throw err;
+  }
+  return res.body;
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -169,7 +204,7 @@ export async function commitComplete(runId, gameId, fragmentId, score, scoreMode
 
 // Optional AI flavor with a hard 4 s deadline. Always resolves; null => use authored text.
 export async function requestFlavor(eventId, eventKind, summary) {
-  if (session.mode !== "live") return null;
+  if (RUNTIME === "browser" || session.mode !== "live") return null;   // the browser build has no Bedrock
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 4000);
   try {

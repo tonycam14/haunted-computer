@@ -33,3 +33,6 @@ playwright-report/
 blob-report/
 .playwright-mcp/
 shots/
+
+# GitHub Pages build (npm run build:pages)
+pages-dist/

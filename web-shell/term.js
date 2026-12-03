@@ -1,10 +1,10 @@
 // Terminal I/O: scrollback output, typed line input (history + Tab completion),
 // key routing to the active game, and canvas helpers. Nothing here is clickable;
 // the whole experience is driven by the keyboard.
-import { sleep } from "/core.js";
-import { initAudio, sfx } from "/audio.js";
-import { isScareActive, handleScareKey } from "/scare.js";
-import { canvasGlow, canvasInk, canvasBackground } from "/sprites.js";
+import { sleep } from "./core.js";
+import { initAudio, sfx } from "./audio.js";
+import { isScareActive, handleScareKey } from "./scare.js";
+import { canvasGlow, canvasInk, canvasBackground } from "./sprites.js";
 
 export const screenEl = document.getElementById("screen");
 export const outputEl = document.getElementById("output");
@@ -81,7 +81,7 @@ let resolver = null;
 let completer = null;
 
 export function showPrompt(show) {
-  promptLine.style.display = show ? "" : "none";
+  promptLine.hidden = !show;     // the hidden attribute, not an inline style (CSP-safe)
   if (show) scrollToBottom();   // keep the backlog pinned so the prompt sits just below it
 }
 let masked = false, revealed = false;

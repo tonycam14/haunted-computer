@@ -2,7 +2,7 @@
 // Sprites are tiny pixel grids drawn with fillRect at an integer scale, giving
 // crisp nearest-neighbor pixel art without external assets. Palette keys map to
 // phosphor-friendly colors so everything reads on a green CRT.
-import { settings } from "/core.js";
+import { settings } from "./core.js";
 
 // ---- canvas text settings: READABLE drops the glow, CONTRAST swaps inks ----
 // Mirrors the body.readable / body.high-contrast rules in styles.css.
