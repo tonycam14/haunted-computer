@@ -118,6 +118,7 @@ async function main() {
   rmSync(join(stage, "dist", "tools"), { recursive: true, force: true });       // dev tooling is not shipped
   cpSync(join(root, "package.json"), join(stage, "package.json"));
   cpSync(join(root, "package-lock.json"), join(stage, "package-lock.json"));
+  cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
 
   log("installing production dependencies with the bundled Node");
   execFileSync(nodeBin, [npmCli, "ci", "--omit=dev", "--no-audit", "--no-fund", "--ignore-scripts=false"], {
@@ -167,6 +168,11 @@ async function main() {
     "",
     "This build is not code-signed. macOS may ask you to allow it in",
     "System Settings > Privacy & Security; Windows SmartScreen may warn the first time.",
+    "",
+    "License: MIT (see LICENSE). Bundled software: THIRD_PARTY_LICENSES.json.",
+    "Disk 4, Something Below, is a tribute to MECC's Odell Lake (1986). It follows",
+    "that game's layout, actions and scoring table; its code, art and text are new.",
+    "It is not affiliated with or endorsed by MECC or Odell Lake's rights holders.",
     "",
   ].join("\n"));
 

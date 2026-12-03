@@ -18,7 +18,7 @@ A local, offline-first retro arcade. A fictional beige computer, the HOLLOW II, 
 - No strobe, no extreme volume spikes, no fake OS errors, no touching the player's real files.
 - Reduced-motion and scare-intensity (Off/Mild/Full) settings must always be honored.
 - All characters, sprites, text, and sounds are original. Do not copy historical game code or art.
-  - Recorded exception (owner decision): disk 4 deliberately follows MECC's Odell Lake (1986) in its screen layout, its five actions, and its published species x creature scoring table. Its art, code, animation, and text are original. Do not extend this exception to other disks or to copying any original assets.
+  - Recorded exception (owner decision): disk 4 deliberately follows MECC's Odell Lake (1986) in its screen layout, its five actions, and its published species x creature scoring table. Its art, code, animation, and text are original. Do not extend this exception to other disks or to copying any original assets. Keep the credit to MECC's Odell Lake and the non-affiliation note in README.md and the packaged README.txt (owner decision).
 
 ## Tone
 Quiet, patient, slightly wrong. The Caretaker is lonely, not cruel. Lines are short (max 90 chars).

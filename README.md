@@ -215,3 +215,12 @@ through a scare, the set-piece (confirmed live), haunt decay, settings.
 Needs a human: listening tests on the synthesized audio, a real screen-reader
 pass, a live Bedrock call (only mocked here), Windows/macOS-Intel packaging on
 those machines, and the optional Godot 3D lab (a boot-scene stub today).
+
+## License
+
+[MIT](LICENSE), covering this project's own code, art, text and sounds.
+
+Disk 4, Something Below, is a tribute to MECC's *Odell Lake* (1986). It follows
+that game's screen layout, five actions and published scoring table. Its code,
+art, animation and text are new. This project is not affiliated with or endorsed
+by MECC or the current rights holders of Odell Lake.

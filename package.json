@@ -1,6 +1,7 @@
 {
   "name": "haunted-computer-lab",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "The Haunted Computer Lab - a local retro arcade with a haunting that escapes the monitor.",
   "type": "module",
