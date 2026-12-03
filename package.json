@@ -22,6 +22,7 @@
     "pretest:e2e": "npm run build:server",
     "test:e2e": "playwright test",
     "capture": "tsx tools/capture.ts",
+    "brand": "tsx tools/render-brand.ts",
     "format": "prettier --write ."
   },
   "dependencies": {
